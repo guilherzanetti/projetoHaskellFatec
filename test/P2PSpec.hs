@@ -108,4 +108,4 @@ isNothing (Just _) = False
 isNothing Nothing  = True
 
 setupTestStore :: IO AppStore
-setupTestStore = LocalStore.newLocalStore "test_data.db"
+setupTestStore = LocalStore.newLocalStore ":memory:"

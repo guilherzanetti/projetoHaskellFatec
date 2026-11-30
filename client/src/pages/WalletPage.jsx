@@ -8,7 +8,6 @@ import {
   listWallets,
   deleteWallet,
   getConsolidated,
-  getPrice,
   createWallet,
 } from "../services/walletApi";
 
@@ -20,6 +19,8 @@ export default function WalletPage() {
   const [mode, setMode] = useState(null);
   const [formLabel, setLabel] = useState("");
   const [formTags, setTags] = useState("");
+  const [formPassword, setFormPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
 
@@ -27,7 +28,7 @@ export default function WalletPage() {
   const [selectedWallet, setSelectedWallet] = useState(null);
 
   const [consolidated, setConsolidated] = useState(null);
-  const [btcPrice, setBtcPrice] = useState(null);
+  const btcPrice = null;
 
   useEffect(() => {
     listWallets()
@@ -37,15 +38,23 @@ export default function WalletPage() {
     getConsolidated()
       .then(setConsolidated)
       .catch(() => {});
-    getPrice()
-      .then((p) => setBtcPrice(p.brl))
-      .catch(() => {});
   }, []);
 
   const handleCreate = useCallback(
     async (e) => {
       e.preventDefault();
       if (!formLabel.trim()) return;
+
+      if (formPassword.trim().length < 8) {
+        setCreateError("A senha deve ter pelo menos 8 caracteres.");
+        return;
+      }
+
+      if (formPassword !== confirmPassword) {
+        setCreateError("As senhas não coincidem.");
+        return;
+      }
+
       setCreating(true);
       setCreateError(null);
       try {
@@ -53,7 +62,7 @@ export default function WalletPage() {
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean);
-        const data = await createWallet(formLabel.trim(), tags);
+        const data = await createWallet(formLabel.trim(), formPassword, tags);
         setWallets((prev) => [data.wallet, ...prev]);
         setMnemonicData({
           mnemonic: data.mnemonic,
@@ -61,6 +70,8 @@ export default function WalletPage() {
         });
         setLabel("");
         setTags("");
+        setFormPassword("");
+        setConfirmPassword("");
         setMode(null);
         const c = await getConsolidated();
         setConsolidated(c);
@@ -70,7 +81,7 @@ export default function WalletPage() {
         setCreating(false);
       }
     },
-    [formLabel, formTags],
+    [formLabel, formTags, formPassword, confirmPassword],
   );
 
   const handleImported = useCallback((data) => {
@@ -204,6 +215,39 @@ export default function WalletPage() {
               {creating ? "..." : "Criar"}
             </button>
           </div>
+          <div
+            className="create-form__input-group"
+            style={{ marginTop: "0.75rem", flexWrap: "wrap" }}
+          >
+            <input
+              className="input-text"
+              type="password"
+              placeholder="Senha da carteira (mínimo 8 caracteres)"
+              value={formPassword}
+              onChange={(e) => setFormPassword(e.target.value)}
+              autoComplete="new-password"
+              minLength={8}
+              required
+              style={{ flex: "1 1 220px", minWidth: 0 }}
+            />
+
+            <input
+              className="input-text"
+              type="password"
+              placeholder="Confirmar senha"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              autoComplete="new-password"
+              minLength={8}
+              required
+              style={{ flex: "1 1 220px", minWidth: 0 }}
+            />
+          </div>
+
+          <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+            Guarde esta senha. Ela será necessária para enviar Bitcoin
+            utilizando esta carteira.
+          </p>
           <input
             className="input-text"
             type="text"

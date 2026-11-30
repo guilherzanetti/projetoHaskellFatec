@@ -156,8 +156,14 @@ loginHandler store req = do
 createHandler :: AppStore -> Config -> Maybe Text -> CreateWalletRequest -> Handler CreateWalletResponse
 createHandler store cfg mAuth req = do
   uid <- requireAuth mAuth
-  gw  <- liftIO (generateWallet (cfgGenerateScript cfg)) >>= orServerError 500
-  encKey <- liftIO $ encryptPrivateKey uid (gwPrivateKey gw)
+
+  when (T.length (T.strip (cwrPassword req)) < 8) $
+    throwError $ errFor 400 "A senha da carteira deve ter pelo menos 8 caracteres"
+
+  gw <- liftIO (generateWallet (cfgGenerateScript cfg)) >>= orServerError 500
+
+  encKey <- liftIO $ encryptPrivateKey (cwrPassword req) (gwPrivateKey gw)
+
   makeAndSave store uid (cwrLabel req) (cwrTags req) False gw (Just encKey)
 
 importHandler :: AppStore -> Config -> Maybe Text -> ImportWalletRequest -> Handler CreateWalletResponse

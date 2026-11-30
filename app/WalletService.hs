@@ -17,9 +17,12 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
-import System.Process (readProcess)
+import System.Process (readProcess, readProcessWithExitCode)
+import System.Exit (ExitCode(..))
 import Network.HTTP.Simple (parseRequest, httpLBS, getResponseBody, getResponseStatusCode, Response)
 import Control.Exception (try, SomeException)
+blockstreamApiBase :: String
+blockstreamApiBase = "https://blockstream.info/testnet4/api"
 
 generateWallet :: FilePath -> IO (Either String GeneratedWallet)
 generateWallet scriptPath = runGeneratorScript scriptPath ""
@@ -31,7 +34,7 @@ importWallet scriptPath mnemonic =
 
 fetchBalance :: Text -> IO (Either String BalanceResponse)
 fetchBalance address = do
-  body <- httpGet $ "https://blockstream.info/api/address/" <> T.unpack address
+  body <- httpGet $ blockstreamApiBase <> "/address/" <> T.unpack address
   case body of
     Left  err  -> pure (Left err)
     Right body' ->
@@ -45,7 +48,7 @@ fetchBalance address = do
 
 fetchTransactions :: Text -> IO (Either String Value)
 fetchTransactions address = do
-  body <- httpGet $ "https://blockstream.info/api/address/" <> T.unpack address <> "/txs"
+  body <- httpGet $ blockstreamApiBase <> "/address/" <> T.unpack address <> "/txs"
   case body of
     Left  err  -> pure (Left err)
     Right body' ->
@@ -55,15 +58,18 @@ fetchTransactions address = do
 
 fetchFeeEstimate :: IO (Either String FeeEstimate)
 fetchFeeEstimate = do
-  body <- httpGet "https://blockstream.info/api/fee-estimates"
+  body <- httpGet $ blockstreamApiBase <> "/fee-estimates"
   case body of
-    Left  err  -> pure (Left err)
+    Left err -> pure (Left err)
     Right body' ->
       case eitherDecode body' :: Either String (Map.Map T.Text Double) of
-        Left  err -> pure . Left $ "Fee parse error: " <> err
-        Right m   ->
-          let get k = fromMaybe 10.0 (Map.lookup k m)
-          in  pure . Right $ FeeEstimate (get "1") (get "6") (get "144")
+        Left err -> pure . Left $ "Fee parse error: " <> err
+        Right m ->
+          let get k = max 1.0 (fromMaybe 1.0 (Map.lookup k m))
+          in pure . Right $ FeeEstimate
+               (get "144")
+               (get "504")
+               (get "1008")
 
 sendBitcoin
   :: FilePath
@@ -81,17 +87,36 @@ sendBitcoin scriptPath pk senderAddr recipient amtBtc feeRate = do
         , "amountBtc"       .= amtBtc
         , "feeRateSatVbyte" .= feeRate
         ]
-  result <- try (readProcess "python" [scriptPath] inputJson) :: IO (Either SomeException String)
+
+  result <- try (readProcessWithExitCode "python" [scriptPath] inputJson)
+    :: IO (Either SomeException (ExitCode, String, String))
+
   case result of
-    Left  err    -> pure . Left $ "Script error: " <> show err
-    Right output ->
+    Left err ->
+      pure . Left $ "Script error: " <> show err
+
+    Right (exitCode, output, stderrText) ->
       case eitherDecode (LBSC.pack output) of
-        Left  err -> pure . Left $ "Parse error: " <> err
         Right res ->
-          case (ssrTxHash res, ssrError res) of
-            (Just h, _) -> pure (Right h)
-            (_, Just e) -> pure (Left (T.unpack e))
-            _           -> pure . Left $ "Unexpected script output: " <> output
+          case ssrError res of
+            Just e ->
+              pure (Left (T.unpack e))
+
+            Nothing ->
+              case (exitCode, ssrTxHash res) of
+                (ExitSuccess, Just h) ->
+                  pure (Right h)
+
+                _ ->
+                  pure . Left $
+                    "Python terminou sem transacao valida: " <> show exitCode
+
+        Left err ->
+          pure . Left $
+            "Resposta invalida do Python: " <> err <>
+            (if null stderrText
+              then ""
+              else " | stderr: " <> take 300 stderrText)
 
 fetchPrice :: IO (Either String Double)
 fetchPrice = do

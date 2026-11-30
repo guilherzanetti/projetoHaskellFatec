@@ -16,6 +16,7 @@ import struct
 import sys
 import urllib.request
 import urllib.error
+API_BASE = "https://blockstream.info/testnet4/api"
 from base58 import b58decode_check
 from ecdsa import SigningKey, SECP256k1
 from ecdsa.util import sigencode_der_canonize
@@ -58,15 +59,19 @@ def privkey_to_compressed_pubkey(hex_key: str) -> bytes:
 
 def address_to_pkh(address: str) -> bytes:
     payload = b58decode_check(address)
-    if payload[0] != 0x00:
-        raise ValueError(f"Endereço não é P2PKH mainnet: {address}")
-    return payload[1:]  # 20-byte public key hash
+
+    if len(payload) != 21 or payload[0] != 0x6F:
+        raise ValueError(
+            "Endereco invalido: esperado P2PKH Bitcoin Testnet4"
+        )
+
+    return payload[1:]
 
 
 # ── Network helpers ───────────────────────────────────────────────────────────
 
 def fetch_utxos(address: str) -> list:
-    url = f"https://blockstream.info/api/address/{address}/utxo"
+    url = f"{API_BASE}/address/{address}/utxo"
     try:
         with urllib.request.urlopen(url, timeout=20) as r:
             return json.loads(r.read())
@@ -75,7 +80,7 @@ def fetch_utxos(address: str) -> list:
 
 
 def broadcast_tx(raw_hex: str) -> str:
-    url = "https://blockstream.info/api/tx"
+    url = f"{API_BASE}/tx"
     data = raw_hex.encode("utf-8")
     req = urllib.request.Request(
         url, data=data, method="POST",
@@ -103,6 +108,12 @@ def build_and_sign(
     sk = SigningKey.from_string(bytes.fromhex(private_key_hex), curve=SECP256k1)
     compressed_pub = privkey_to_compressed_pubkey(private_key_hex)
     sender_pkh = hash160(compressed_pub)
+
+    if sender_pkh != address_to_pkh(sender_address):
+        raise ValueError(
+            "A chave privada nao corresponde ao endereco remetente"
+        )
+
     recipient_pkh = address_to_pkh(recipient_address)
 
     # Greedy UTXO selection (largest-first)
@@ -195,14 +206,43 @@ def main() -> None:
         if not utxos:
             raise ValueError("Nenhum UTXO encontrado. A carteira está vazia ou aguardando confirmações.")
 
-        # Estimate tx size: 10 base + 148*n_inputs + 34*n_outputs (P2PKH)
-        est_size = 10 + 148 * min(len(utxos), 5) + 34 * 2
-        fee_sats = fee_rate * est_size
+        
+        # Seleciona os UTXOs e calcula a taxa conforme as entradas usadas.
+        # Para P2PKH comprimido, reservamos ate 149 bytes por entrada.
+        if fee_rate < 1 or fee_rate > 1000:
+            raise ValueError("Taxa invalida: informe entre 1 e 1000 sat/vB")
+
+        if amount_sats < 546:
+            raise ValueError("Valor muito pequeno para uma saida P2PKH")
+
+        selected_utxos = []
+        total_in = 0
+        fee_sats = 0
+
+        for utxo in sorted(utxos, key=lambda u: u["value"], reverse=True):
+            selected_utxos.append(utxo)
+            total_in += utxo["value"]
+
+            if len(selected_utxos) > 100:
+                raise ValueError("Quantidade de UTXOs acima do limite de teste")
+
+            # Estimativa conservadora: 1 entrada P2PKH e ate 2 saidas.
+            estimated_size = 10 + 149 * len(selected_utxos) + 34 * 2
+            fee_sats = fee_rate * estimated_size
+
+            if total_in >= amount_sats + fee_sats:
+                break
+        else:
+            raise ValueError(
+                f"Saldo insuficiente: {total_in} sats disponiveis, "
+                f"{amount_sats + fee_sats} sats necessarios"
+            )
+
 
         raw_hex = build_and_sign(
-            private_key_hex, sender_address, recipient_address,
-            amount_sats, fee_sats, utxos,
-        )
+    private_key_hex, sender_address, recipient_address,
+    amount_sats, fee_sats, selected_utxos,
+)
 
         tx_hash = broadcast_tx(raw_hex)
         print(json.dumps({"txHash": tx_hash}))

@@ -55,13 +55,17 @@ instance FromJSON StoredWallet where
       (Wallet wid uid lbl addr cAt tags wo) ek
 
 data CreateWalletRequest = CreateWalletRequest
-  { cwrLabel :: !Text
-  , cwrTags  :: ![Text]
+  { cwrLabel    :: !Text
+  , cwrTags     :: ![Text]
+  , cwrPassword :: !Text
   } deriving (Show)
 
 instance FromJSON CreateWalletRequest where
   parseJSON = withObject "CreateWalletRequest" $ \v ->
-    CreateWalletRequest <$> v .: "label" <*> v .:? "tags" .!= []
+    CreateWalletRequest
+      <$> v .: "label"
+      <*> (v .:? "tags" .!= [])
+      <*> v .: "password"
 
 data CreateWalletResponse = CreateWalletResponse
   { crWallet   :: !Wallet

@@ -29,12 +29,12 @@ def main() -> None:
 
     try:
         from hdwallet import BIP44HDWallet
-        from hdwallet.cryptocurrencies import BitcoinMainnet
+        from hdwallet.cryptocurrencies import BitcoinTestnet
 
-        wallet: BIP44HDWallet = BIP44HDWallet(cryptocurrency=BitcoinMainnet)
+        wallet: BIP44HDWallet = BIP44HDWallet(cryptocurrency=BitcoinTestnet)
         wallet.from_mnemonic(mnemonic=mnemonic, language="english", passphrase="")
         wallet.clean_derivation()
-        wallet.from_path(path="m/44'/0'/0'/0/0")
+        wallet.from_path(path="m/44'/1'/0'/0/0")
 
         print(json.dumps({
             "mnemonic": mnemonic,

@@ -65,7 +65,7 @@ export default function SettingsPage() {
                 Username
               </div>
               <div style={{ fontWeight: 500 }}>
-                {user?.username || "Nao definido"}
+                {user?.username || "Não definido"}
               </div>
             </div>
             <button
@@ -243,7 +243,7 @@ function PasswordModal({ onClose }) {
   async function handleSubmit(e) {
     e.preventDefault();
     if (newPass !== confirmPass) {
-      setError("Senhas nao conferem");
+      setError("Senhas não conferem");
       return;
     }
     if (newPass.length < 6) {
@@ -314,7 +314,7 @@ function PasswordModal({ onClose }) {
               required
             />
             {confirmPass && newPass !== confirmPass && (
-              <p className="auth-error">Senhas nao conferem</p>
+              <p className="auth-error">Senhas não conferem</p>
             )}
             {error && <p className="auth-error">{error}</p>}
             <button
@@ -431,7 +431,7 @@ function TotpModal({ onClose, onUpdate }) {
               <input
                 className="input-text"
                 type="text"
-                placeholder="Codigo de 6 digitos"
+                placeholder="Código de 6 dígitos"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 maxLength={6}

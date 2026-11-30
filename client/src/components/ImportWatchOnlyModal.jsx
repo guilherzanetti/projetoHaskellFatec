@@ -62,7 +62,7 @@ export default function ImportWatchOnlyModal({ onImported, onClose }) {
           <input
             className="input-text"
             type="text"
-            placeholder="Endereço Bitcoin (1... ou bc1...)"
+            placeholder="Endereço Testnet4 (m... ou n...)"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             spellCheck={false}

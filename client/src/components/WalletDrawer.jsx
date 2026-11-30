@@ -227,7 +227,9 @@ function SendTab({ wallet, user }) {
   const amount = parseFloat(amountBtc) || 0;
   const totalBtc = amount + feeBtc;
 
-  const isRecipientValid = recipient.trim().length > 25;
+  const isRecipientValid = /^[mn][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(
+    recipient.trim(),
+  );
   const isAmountValid = amount > 0 && amount <= 21000000;
   const canReview = isRecipientValid && isAmountValid && !sending;
   const canConfirm = canReview && password.length >= 6;
@@ -262,8 +264,7 @@ function SendTab({ wallet, user }) {
       setTxHash(res.txHash);
       setConfirm(false);
     } catch (e) {
-      setSendErr(e.message);
-      setConfirm(false);
+      setSendErr(e.message || "Não foi possível enviar a transação.");
     } finally {
       setSending(false);
     }
@@ -290,7 +291,7 @@ function SendTab({ wallet, user }) {
           <span className="mono send__txhash">{txHash}</span>
           <a
             className="send__explorer-link"
-            href={`https://blockstream.info/tx/${txHash}`}
+            href={`https://blockstream.info/testnet4/tx/${txHash}`}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -442,7 +443,7 @@ function SendTab({ wallet, user }) {
           <input
             className={`wallet-form__input ${recipient && !isRecipientValid ? "wallet-form__input--invalid" : ""} ${isRecipientValid ? "wallet-form__input--valid" : ""}`}
             type="text"
-            placeholder="bc1q... ou 1A1zP1..."
+            placeholder="Endereço Testnet4 (m... ou n...)"
             value={recipient}
             onChange={(e) => setRecipient(e.target.value)}
             spellCheck={false}
@@ -650,7 +651,7 @@ function HistoryTab({ wallet }) {
     return (
       <div className="tab-content history">
         <div className="history__empty">
-          <p>Nenhuma transacao</p>
+          <p>Nenhuma transação</p>
         </div>
       </div>
     );
@@ -658,7 +659,7 @@ function HistoryTab({ wallet }) {
   return (
     <div className="tab-content history">
       <p className="history__count">
-        {txs.length} transacao{txs.length !== 1 ? "oes" : ""}
+        {txs.length} {txs.length === 1 ? "transação" : "transações"}
       </p>
       <div className="history__list">
         {txs.map((tx) => {
@@ -750,7 +751,7 @@ function HistoryTab({ wallet }) {
                 )}
               </div>
               <a
-                href={`https://blockstream.info/tx/${tx.txid}`}
+                href={`https://blockstream.info/testnet4/tx/${tx.txid}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="tx-item__link"

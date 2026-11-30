@@ -14,7 +14,7 @@ import sys
 def main() -> None:
     try:
         from hdwallet import BIP44HDWallet
-        from hdwallet.cryptocurrencies import BitcoinMainnet
+        from hdwallet.cryptocurrencies import BitcoinTestnet
         from hdwallet.utils import generate_mnemonic
     except ImportError as e:
         error = f"Missing dependency: {e}. Run: pip install hdwallet"
@@ -24,10 +24,10 @@ def main() -> None:
     try:
         mnemonic = generate_mnemonic(language="english", strength=128)
 
-        wallet: BIP44HDWallet = BIP44HDWallet(cryptocurrency=BitcoinMainnet)
+        wallet: BIP44HDWallet = BIP44HDWallet(cryptocurrency=BitcoinTestnet)
         wallet.from_mnemonic(mnemonic=mnemonic, language="english", passphrase="")
         wallet.clean_derivation()
-        wallet.from_path(path="m/44'/0'/0'/0/0")
+        wallet.from_path(path="m/44'/1'/0'/0/0")
 
         result = {
             "mnemonic": mnemonic,

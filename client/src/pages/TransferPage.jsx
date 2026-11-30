@@ -138,7 +138,7 @@ export default function TransferPage() {
           <div
             style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
           >
-            <label className="auth-label">Codigo 2FA</label>
+            <label className="auth-label">Código 2FA</label>
             <input
               className="input-text"
               type="text"

@@ -76,12 +76,14 @@ main = do
   mode <- lookupEnv "STORAGE_MODE"
   portEnv <- lookupEnv "PORT"
   let port = maybe 10000 id (portEnv >>= readMaybe)
+
   store <- case mode of
     Just "database" -> do
       connStr <- getEnv "DATABASE_URL"
       DatabaseStore.newDatabaseStore connStr
     _ -> do
-      let dbPath = "local_data.db"
+      dbPathEnv <- lookupEnv "SQLITE_DB_PATH"
+      let dbPath = maybe "local_data.db" id dbPathEnv
       LocalStore.newLocalStore dbPath
 
   let cfg = Config
