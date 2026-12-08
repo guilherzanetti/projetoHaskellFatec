@@ -10,10 +10,4 @@ local_data.db
 docs/
 test_data.db
 dist/
-
-# Bancos e arquivos locais de Python
-*.db
-*.sqlite
-*.sqlite3
-__pycache__/
-*.pyc
+.venv/

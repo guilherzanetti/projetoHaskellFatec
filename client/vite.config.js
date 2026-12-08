@@ -1,16 +1,14 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
+import process from 'node:process'
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+const apiTarget = process.env.VITE_API_TARGET || 'http://localhost:10000'
 
 export default defineConfig({
   plugins: [react()],
-
-  build: {
-    cssMinify: false,
-  },
-
   server: {
     proxy: {
-      "/api": "http://localhost:8080",
+      '/api': apiTarget,
     },
   },
-});
+})

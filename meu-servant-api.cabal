@@ -36,7 +36,6 @@ executable meu-servant-api
         http-media,
         file-embed,
         wai,
-        wai-app-static,
         uuid,
         http-conduit,
         time,
@@ -48,8 +47,7 @@ executable meu-servant-api
         memory,
         base64-bytestring,
         direct-sqlite,
-        postgresql-simple,
-        random
+        postgresql-simple
     default-language: GHC2021
     default-extensions:
         DataKinds
@@ -65,6 +63,14 @@ test-suite meu-servant-api-test
     other-modules:
         CryptoSpec
         P2PSpec
+        HandlerSpec
+        Crypto
+        UserTypes
+        WalletTypes
+        WalletStore
+        LocalStore
+        WalletService
+        Handlers
     hs-source-dirs:   test, app
     build-depends:
         base          >=4.16 && <5,
@@ -80,9 +86,14 @@ test-suite meu-servant-api-test
         memory,
         base64-bytestring,
         direct-sqlite,
-        random,
         stm,
-        containers
+        containers,
+        http-conduit,
+        process,
+        directory,
+        wai,
+        wai-extra,
+        http-types
     default-language: GHC2021
     default-extensions:
         DataKinds

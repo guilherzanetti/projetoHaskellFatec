@@ -6,20 +6,25 @@ import Network.Wai (Application, pathInfo)
 import Network.Wai.Application.Static (staticApp, defaultWebAppSettings)
 import Data.Aeson (ToJSON)
 import GHC.Generics (Generic)
+import System.Directory (doesDirectoryExist)
 import System.Environment (getEnv, lookupEnv)
 import qualified LocalStore (newLocalStore)
 import qualified DatabaseStore (newDatabaseStore)
 import Handlers (AppAPI, Config(..), walletServer)
-import WalletStore (AppStore)
 import Data.Proxy (Proxy(..))
 import qualified Data.Text as T
 import Text.Read (readMaybe)
+import Crypto (loadJWTSecret)
 
 data PingResponse = PingResponse { message :: String, status :: String }
   deriving (Show, Generic, ToJSON)
 
-data ServerInfo = ServerInfo { name :: String, ghc :: String, endpoints :: [String] }
-  deriving (Show, Generic, ToJSON)
+data ServerInfo = ServerInfo
+  { name      :: String
+  , ghc       :: String
+  , network   :: String
+  , endpoints :: [String]
+  } deriving (Show, Generic, ToJSON)
 
 type CoreAPI =
   "api" :>
@@ -27,13 +32,14 @@ type CoreAPI =
   :<|> "info" :> Get '[JSON] ServerInfo
   )
 
-coreServer :: Server CoreAPI
-coreServer = pingH :<|> infoH
+coreServer :: String -> Server CoreAPI
+coreServer net = pingH :<|> infoH
   where
     pingH = pure $ PingResponse "pong" "ok"
     infoH = pure $ ServerInfo
-      { name = "Haskell Bitcoin Wallet API"
-      , ghc  = "9.12.4"
+      { name    = "Haskell Bitcoin Wallet API"
+      , ghc     = "9.12.4"
+      , network = net
       , endpoints =
           [ "POST   /api/auth/register"
           , "POST   /api/auth/login"
@@ -54,16 +60,19 @@ coreServer = pingH :<|> infoH
           , "GET    /api/users/:userId/contacts"
           , "POST   /api/users/:userId/contacts"
           , "DELETE /api/users/:userId/contacts/:contactId"
+          , "GET    /api/users/:userId/notes"
           , "POST   /api/users/:userId/notes"
           , "DELETE /api/users/:userId/notes/:noteId"
           , "POST   /api/users/:userId/totp/setup"
           , "POST   /api/users/:userId/totp/enable"
+          , "POST   /api/users/:userId/password"
+          , "POST   /api/users/:userId/username"
           ]
       }
 
 type FullAPI = CoreAPI :<|> AppAPI
 
--- Combina a API Haskell com o servidor de arquivos estáticos do React
+-- Combina a API Haskell com o servidor de arquivos estaticos do React
 combinedApp :: Application -> Application -> Application
 combinedApp apiApp staticApp_ req respond =
   case pathInfo req of
@@ -71,34 +80,62 @@ combinedApp apiApp staticApp_ req respond =
     []        -> staticApp_ (req { pathInfo = ["index.html"] }) respond
     _         -> staticApp_ req respond
 
+resolveStaticDir :: IO FilePath
+resolveStaticDir = do
+  mEnv <- lookupEnv "STATIC_DIR"
+  case mEnv of
+    Just dir | not (null dir) -> pure dir
+    _ -> do
+      hasAppDist <- doesDirectoryExist "/app/dist"
+      if hasAppDist then pure "/app/dist" else pure "client/dist"
+
 main :: IO ()
 main = do
+  _ <- loadJWTSecret
   mode <- lookupEnv "STORAGE_MODE"
   portEnv <- lookupEnv "PORT"
-  let port = maybe 10000 id (portEnv >>= readMaybe)
+  netEnv <- lookupEnv "BITCOIN_NETWORK"
+  pythonBinEnv <- lookupEnv "PYTHON_BIN"
+  staticDir <- resolveStaticDir
+
+  let port      = maybe 10000 id (portEnv >>= readMaybe)
+      net       = case fmap (T.toLower . T.strip . T.pack) netEnv of
+                    Just "mainnet"  -> "mainnet"
+                    Just "testnet"  -> "testnet"
+                    Just "testnet4" -> "testnet4"
+                    _               -> "testnet4"
+      pythonBin = maybe "python3" id pythonBinEnv
 
   store <- case mode of
     Just "database" -> do
       connStr <- getEnv "DATABASE_URL"
       DatabaseStore.newDatabaseStore connStr
     _ -> do
-      dbPathEnv <- lookupEnv "SQLITE_DB_PATH"
-      let dbPath = maybe "local_data.db" id dbPathEnv
+      mSqlitePath   <- lookupEnv "SQLITE_PATH"
+      mSqliteDbPath <- lookupEnv "SQLITE_DB_PATH"
+      let dbPath = case (mSqlitePath, mSqliteDbPath) of
+            (Just p, _) | not (null p) -> p
+            (_, Just p) | not (null p) -> p
+            _                          -> "local_data.db"
       LocalStore.newLocalStore dbPath
 
   let cfg = Config
         { cfgGenerateScript = "scripts/generate_wallet.py"
         , cfgImportScript   = "scripts/import_wallet.py"
         , cfgSendScript     = "scripts/send_transaction.py"
+        , cfgPythonBin      = pythonBin
+        , cfgNetwork        = net
         }
-      apiApp    = serve (Proxy :: Proxy FullAPI)
-                    (coreServer :<|> walletServer store cfg)
-      staticApp_ = staticApp (defaultWebAppSettings "/app/dist")
-      app       = combinedApp apiApp staticApp_
+      apiApp     = serve (Proxy :: Proxy FullAPI)
+                     (coreServer (T.unpack net) :<|> walletServer store cfg)
+      staticApp_ = staticApp (defaultWebAppSettings staticDir)
+      app        = combinedApp apiApp staticApp_
 
   putStrLn "=================================================="
-  putStrLn "  Haskell Bitcoin Wallet API  v3.0"
+  putStrLn "  Haskell Bitcoin Wallet API  v3.1"
   putStrLn $ "  Listening on port " ++ show port
-  putStrLn $ "  Storage: " ++ maybe "database" id mode
+  putStrLn $ "  Storage: " ++ if mode == Just "database" then "PostgreSQL" else "SQLite"
+  putStrLn $ "  Network: " ++ T.unpack net
+  putStrLn $ "  Static:  " ++ staticDir
   putStrLn "=================================================="
   run port app
