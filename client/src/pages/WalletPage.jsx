@@ -1,143 +1,376 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useAuth } from '../contexts/AuthContext'
 import WalletCard from '../components/WalletCard'
 import WalletDrawer from '../components/WalletDrawer'
+import CreateWalletModal from '../components/CreateWalletModal'
 import MnemonicModal from '../components/MnemonicModal'
 import ImportWalletModal from '../components/ImportWalletModal'
 import ImportWatchOnlyModal from '../components/ImportWatchOnlyModal'
-import { listWallets, deleteWallet, getConsolidated, getPrice, createWallet } from '../services/walletApi'
+import {
+  listWallets,
+  deleteWallet,
+  getConsolidated,
+  getPrice,
+} from '../services/walletApi'
+import {
+  ArrowUpRightIcon,
+  ArrowDownLeftIcon,
+  TransferIcon,
+  PlusIcon,
+  EyeIcon,
+  EyeOffIcon,
+  DownloadIcon,
+} from '../components/Icons'
 
-export default function WalletPage() {
-  const [wallets, setWallets]         = useState([])
+export default function WalletPage({ onNavigate }) {
+  const { user } = useAuth()
+  const [wallets, setWallets] = useState([])
   const [loadingList, setLoadingList] = useState(true)
-  const [listError, setListError]     = useState(null)
+  const [listError, setListError] = useState(null)
 
-  const [mode, setMode]   = useState(null)
-  const [formLabel, setLabel] = useState('')
-  const [formTags, setTags] = useState('')
-  const [creating, setCreating] = useState(false)
-  const [createError, setCreateError] = useState(null)
-
+  const [modal, setModal] = useState(null) // 'create' | 'import' | 'watch' | null
   const [mnemonicData, setMnemonicData] = useState(null)
-  const [selectedWallet, setSelectedWallet] = useState(null)
+  const [drawerState, setDrawerState] = useState(null) // { wallet, initialTab }
 
   const [consolidated, setConsolidated] = useState(null)
   const [btcPrice, setBtcPrice] = useState(null)
+  const [activeTag, setActiveTag] = useState('ALL')
+
+  const [hideBalances, setHideBalances] = useState(() => localStorage.getItem('hw_hide_balances') === '1')
+  const [displayCurrency, setDisplayCurrency] = useState(() => localStorage.getItem('hw_currency') || 'BRL')
+
+  const toggleHideBalances = () => {
+    setHideBalances(prev => {
+      const next = !prev
+      localStorage.setItem('hw_hide_balances', next ? '1' : '0')
+      return next
+    })
+  }
+
+  const switchCurrency = (curr) => {
+    setDisplayCurrency(curr)
+    localStorage.setItem('hw_currency', curr)
+  }
+
+  const refreshSummary = useCallback(() => {
+    getConsolidated().then(setConsolidated).catch(() => {})
+    getPrice().then(p => setBtcPrice(p.brl)).catch(() => {})
+  }, [])
 
   useEffect(() => {
     listWallets()
       .then(setWallets)
       .catch(e => setListError(e.message))
       .finally(() => setLoadingList(false))
-    getConsolidated().then(setConsolidated).catch(() => {})
-    getPrice().then(p => setBtcPrice(p.brl)).catch(() => {})
-  }, [])
+    refreshSummary()
+  }, [refreshSummary])
 
-  const handleCreate = useCallback(async (e) => {
-    e.preventDefault()
-    if (!formLabel.trim()) return
-    setCreating(true); setCreateError(null)
-    try {
-      const tags = formTags.split(',').map(t => t.trim()).filter(Boolean)
-      const data = await createWallet(formLabel.trim(), tags)
-      setWallets(prev => [data.wallet, ...prev])
-      setMnemonicData({ mnemonic: data.mnemonic, walletLabel: data.wallet.label })
-      setLabel(''); setTags(''); setMode(null)
-      const c = await getConsolidated()
-      setConsolidated(c)
-    } catch (err) { setCreateError(err.message) }
-    finally { setCreating(false) }
-  }, [formLabel, formTags])
-
-  const handleImported = useCallback((data) => {
+  const handleCreatedOrImported = useCallback((data) => {
     setWallets(prev => [data.wallet, ...prev])
     setMnemonicData({ mnemonic: data.mnemonic, walletLabel: data.wallet.label })
-    setMode(null)
-  }, [])
+    setModal(null)
+    refreshSummary()
+  }, [refreshSummary])
 
   const handleWatchImported = useCallback((wallet) => {
     setWallets(prev => [wallet, ...prev])
-    setMode(null)
-  }, [])
+    setModal(null)
+    refreshSummary()
+  }, [refreshSummary])
 
   const handleDelete = useCallback(async (id) => {
     await deleteWallet(id)
     setWallets(prev => prev.filter(w => w.id !== id))
-    setSelectedWallet(null)
-    getConsolidated().then(setConsolidated).catch(() => {})
-  }, [])
+    setDrawerState(null)
+    refreshSummary()
+  }, [refreshSummary])
 
-  const totalBrl = consolidated ? consolidated.totalBtc * (btcPrice || 0) : null
+  const allTags = useMemo(() => {
+    const set = new Set()
+    wallets.forEach(w => (w.tags || []).forEach(t => set.add(t)))
+    return Array.from(set)
+  }, [wallets])
+
+  const filteredWallets = useMemo(() => {
+    if (activeTag === 'ALL') return wallets
+    return wallets.filter(w => (w.tags || []).includes(activeTag))
+  }, [wallets, activeTag])
+
+  const firstWallet = wallets[0] || null
+  const firstSpendableWallet = wallets.find(w => !w.watchOnly) || null
+
+  const displayName = user?.username || user?.email?.split('@')[0] || 'você'
+  const allUnavailable = consolidated && consolidated.wallets > 0 && consolidated.unavailableWallets === consolidated.wallets
+  const totalBtc = consolidated ? consolidated.totalBtc : 0
+  const totalBrl = consolidated && btcPrice && !allUnavailable ? totalBtc * btcPrice : null
+  const showBrlPrimary = displayCurrency === 'BRL' && totalBrl !== null
 
   return (
-    <div className="wallet-page" style={{ display: 'flex', flexDirection: 'column', gap: '3rem' }}>
-      <div className="wallet-hero">
-        <h1 className="text-hero">Carteiras</h1>
+    <div className="dashboard">
+      <div className="dashboard__greeting-row">
+        <div>
+          <h1 className="dashboard__greeting">Olá, {displayName}</h1>
+          <p className="dashboard__subgreeting">Resumo das suas carteiras Bitcoin</p>
+        </div>
 
-        {consolidated && (
-          <div className="glass-panel" style={{ padding: '1.5rem 2rem', borderRadius: 'var(--radius-lg)', textAlign: 'center', width: '100%', maxWidth: '400px' }}>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Saldo Total</div>
-            <div style={{ fontSize: '2rem', fontWeight: 300, letterSpacing: '-0.04em' }}>
-              {consolidated.totalBtc.toFixed(8)} <span style={{ fontSize: '1rem', color: 'var(--text-tertiary)' }}>BTC</span>
-            </div>
-            {btcPrice && totalBrl !== null && (
-              <div style={{ fontSize: '1rem', color: 'var(--text-secondary)' }}>
-                R$ {totalBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </div>
-            )}
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)', marginTop: '0.25rem' }}>
-              {consolidated.wallets} carteira{consolidated.wallets !== 1 ? 's' : ''}
-            </div>
+        {btcPrice && (
+          <div className="price-ticker" title="Cotação atual via CoinGecko">
+            <span className="price-ticker__dot" />
+            <span>1 BTC</span>
+            <span className="price-ticker__value tabular">
+              R$ {btcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
           </div>
         )}
-
-        <div className="wallet-actions-bar">
-          <button className="btn-primary" onClick={() => { setMode(mode === 'create' ? null : 'create'); setCreateError(null) }}>
-            {mode === 'create' ? 'X Cancelar' : '+ Nova Carteira'}
-          </button>
-          <button className="btn-outline" onClick={() => setMode('import')}>Importar</button>
-          <button className="btn-outline" onClick={() => setMode('watch')}>Watch-Only</button>
-        </div>
       </div>
 
-      {mode === 'create' && (
-        <form className="create-form glass-panel" onSubmit={handleCreate}>
-          <div className="create-form__input-group">
-            <input className="input-text" type="text" placeholder="Nome da carteira" value={formLabel} onChange={e => setLabel(e.target.value)} maxLength={60} autoFocus required />
-            <button className="btn-primary" type="submit" disabled={creating || !formLabel.trim()} style={{ padding: '0.75rem 2rem' }}>
-              {creating ? '...' : 'Criar'}
+      {/* ── Banking Hero Card ─────────────────────────────── */}
+      <section className="bank-hero" aria-label="Saldo consolidado e ações rápidas">
+        <div className="bank-hero__top">
+          <div className="bank-hero__label-group">
+            <span className="bank-hero__label">Saldo total em conta</span>
+            {consolidated && (
+              <span className="badge-pill">
+                {consolidated.wallets} {consolidated.wallets === 1 ? 'carteira' : 'carteiras'}
+              </span>
+            )}
+          </div>
+
+          <div className="bank-hero__controls">
+            <div className="currency-toggle" role="group" aria-label="Moeda principal">
+              <button
+                type="button"
+                className={`currency-toggle__btn ${displayCurrency === 'BRL' ? 'currency-toggle__btn--active' : ''}`}
+                onClick={() => switchCurrency('BRL')}
+              >
+                R$
+              </button>
+              <button
+                type="button"
+                className={`currency-toggle__btn ${displayCurrency === 'BTC' ? 'currency-toggle__btn--active' : ''}`}
+                onClick={() => switchCurrency('BTC')}
+              >
+                BTC
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="btn-icon btn-icon--circle"
+              onClick={toggleHideBalances}
+              aria-label={hideBalances ? 'Mostrar saldos' : 'Ocultar saldos'}
+              title={hideBalances ? 'Mostrar saldos' : 'Ocultar saldos'}
+            >
+              {hideBalances ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
             </button>
           </div>
-          <input className="input-text" type="text" placeholder="Tags (separadas por virgula): ex: investimento, poupanca" value={formTags} onChange={e => setTags(e.target.value)} style={{ fontSize: '0.85rem' }} />
-          {createError && <p className="color-error" style={{ fontSize: '0.85rem' }}>{createError}</p>}
-          <p className="color-warning" style={{ fontSize: '0.8rem', opacity: 0.8 }}>A seed phrase sera exibida apenas uma vez.</p>
-        </form>
-      )}
+        </div>
 
-      <div className="wallet-list">
+        <div className="bank-hero__balance-block">
+          <div className="bank-hero__primary">
+            {!consolidated ? (
+              <span style={{ color: 'var(--text-tertiary)', fontWeight: 400, fontSize: '1.35rem' }}>
+                Carregando saldo...
+              </span>
+            ) : allUnavailable ? (
+              <span style={{ color: 'var(--warning)', fontSize: '1.25rem', fontWeight: 500 }}>
+                Saldo on-chain indisponível
+              </span>
+            ) : hideBalances ? (
+              <span>••••••••</span>
+            ) : showBrlPrimary ? (
+              <span>
+                R$ {totalBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            ) : (
+              <>
+                <span>{totalBtc.toFixed(8)}</span>
+                <span className="bank-hero__unit">BTC</span>
+              </>
+            )}
+          </div>
+
+          <div className="bank-hero__secondary">
+            {consolidated && !allUnavailable && !hideBalances && (
+              <span>
+                {showBrlPrimary
+                  ? `${totalBtc.toFixed(8)} BTC confirmados`
+                  : totalBrl !== null
+                    ? `≈ R$ ${totalBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : 'Saldo confirmado na blockchain'}
+              </span>
+            )}
+            {consolidated && consolidated.unavailableWallets > 0 && !allUnavailable && (
+              <span className="badge-pill badge-pill--warning" style={{ textTransform: 'none' }}>
+                {consolidated.unavailableWallets} indisponível(is)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Iconic Banking Quick Actions */}
+        <div className="quick-actions">
+          <button
+            type="button"
+            className="quick-action quick-action--primary"
+            disabled={!firstSpendableWallet}
+            onClick={() => firstSpendableWallet && setDrawerState({ wallet: firstSpendableWallet, initialTab: 'send' })}
+            title={firstSpendableWallet ? `Enviar de ${firstSpendableWallet.label}` : 'Crie ou importe uma carteira primeiro'}
+          >
+            <span className="quick-action__circle">
+              <ArrowUpRightIcon size={21} />
+            </span>
+            <span className="quick-action__label">Enviar</span>
+          </button>
+
+          <button
+            type="button"
+            className="quick-action"
+            disabled={!firstWallet}
+            onClick={() => firstWallet && setDrawerState({ wallet: firstWallet, initialTab: 'overview' })}
+            title={firstWallet ? `Receber em ${firstWallet.label}` : 'Crie ou importe uma carteira primeiro'}
+          >
+            <span className="quick-action__circle">
+              <ArrowDownLeftIcon size={21} />
+            </span>
+            <span className="quick-action__label">Receber</span>
+          </button>
+
+          <button
+            type="button"
+            className="quick-action"
+            onClick={() => onNavigate?.('transfer')}
+          >
+            <span className="quick-action__circle">
+              <TransferIcon size={20} />
+            </span>
+            <span className="quick-action__label">P2P</span>
+          </button>
+
+          <button
+            type="button"
+            className="quick-action"
+            onClick={() => setModal('create')}
+          >
+            <span className="quick-action__circle">
+              <PlusIcon size={21} />
+            </span>
+            <span className="quick-action__label">Nova</span>
+          </button>
+        </div>
+      </section>
+
+      {/* ── Wallets Section ───────────────────────────────── */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="section-header">
+          <div className="section-header__title-wrap">
+            <h2 className="section-header__title">Minhas Carteiras</h2>
+            {wallets.length > 0 && <span className="badge-pill">{wallets.length}</span>}
+          </div>
+
+          <div className="section-header__actions">
+            <button type="button" className="pill-action" onClick={() => setModal('import')}>
+              <DownloadIcon size={14} />
+              <span>Importar seed</span>
+            </button>
+            <button type="button" className="pill-action" onClick={() => setModal('watch')}>
+              <EyeIcon size={14} />
+              <span>Watch-Only</span>
+            </button>
+          </div>
+        </div>
+
+        {allTags.length > 0 && (
+          <div className="filter-strip" role="tablist" aria-label="Filtrar por tag">
+            <button
+              type="button"
+              className={`pill-action ${activeTag === 'ALL' ? 'pill-action--active' : ''}`}
+              onClick={() => setActiveTag('ALL')}
+            >
+              Todas
+            </button>
+            {allTags.map(tag => (
+              <button
+                key={tag}
+                type="button"
+                className={`pill-action ${activeTag === tag ? 'pill-action--active' : ''}`}
+                onClick={() => setActiveTag(tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
+
         {loadingList ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div className="glass-panel" style={{ height: '140px', borderRadius: 'var(--radius-lg)', opacity: 0.5 }} />
-            <div className="glass-panel" style={{ height: '100px', borderRadius: 'var(--radius-lg)', opacity: 0.3 }} />
+          <div className="wallet-grid">
+            <div className="glass-panel skeleton-card" />
+            <div className="glass-panel skeleton-card" />
           </div>
         ) : listError ? (
-          <div><p>Erro: {listError}</p></div>
+          <div className="auth-error">Erro ao carregar carteiras: {listError}</div>
         ) : wallets.length === 0 ? (
-          <div className="wallet-list__empty">
+          <div className="wallet-list__empty glass-panel">
             <div className="wallet-list__empty-icon">₿</div>
-            <p>Nenhuma carteira ainda.</p>
-            <p className="wallet-list__empty-hint">Crie uma nova ou importe com sua seed phrase.</p>
+            <h3>Comece sua primeira carteira</h3>
+            <p className="wallet-list__empty-hint">
+              Crie uma carteira protegida por senha ou importe sua seed phrase de 12 ou 24 palavras.
+            </p>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center', marginTop: '0.5rem' }}>
+              <button type="button" className="btn-primary btn-accent" onClick={() => setModal('create')}>
+                <PlusIcon size={16} />
+                <span>Criar Carteira</span>
+              </button>
+              <button type="button" className="btn-outline" onClick={() => setModal('import')}>
+                Importar Seed
+              </button>
+            </div>
           </div>
         ) : (
-          wallets.map(wallet => (
-            <WalletCard key={wallet.id} wallet={wallet} btcPrice={btcPrice} onOpen={() => setSelectedWallet(wallet)} />
-          ))
+          <div className="wallet-grid">
+            {filteredWallets.map(wallet => (
+              <WalletCard
+                key={wallet.id}
+                wallet={wallet}
+                btcPrice={btcPrice}
+                hideBalances={hideBalances}
+                displayCurrency={displayCurrency}
+                onOpen={() => setDrawerState({ wallet, initialTab: 'overview' })}
+              />
+            ))}
+          </div>
         )}
-      </div>
+      </section>
 
-      {mode === 'import' && <ImportWalletModal onImported={handleImported} onClose={() => setMode(null)} />}
-      {mode === 'watch' && <ImportWatchOnlyModal onImported={handleWatchImported} onClose={() => setMode(null)} />}
-      {mnemonicData && <MnemonicModal mnemonic={mnemonicData.mnemonic} walletLabel={mnemonicData.walletLabel} onClose={() => setMnemonicData(null)} />}
-      {selectedWallet && <WalletDrawer wallet={selectedWallet} btcPrice={btcPrice} onClose={() => setSelectedWallet(null)} onDelete={handleDelete} onUpdate={w => setWallets(prev => prev.map(x => x.id === w.id ? w : x))} />}
+      {modal === 'create' && (
+        <CreateWalletModal onCreated={handleCreatedOrImported} onClose={() => setModal(null)} />
+      )}
+      {modal === 'import' && (
+        <ImportWalletModal onImported={handleCreatedOrImported} onClose={() => setModal(null)} />
+      )}
+      {modal === 'watch' && (
+        <ImportWatchOnlyModal onImported={handleWatchImported} onClose={() => setModal(null)} />
+      )}
+      {mnemonicData && (
+        <MnemonicModal
+          mnemonic={mnemonicData.mnemonic}
+          walletLabel={mnemonicData.walletLabel}
+          onClose={() => setMnemonicData(null)}
+        />
+      )}
+      {drawerState && (
+        <WalletDrawer
+          wallet={drawerState.wallet}
+          initialTab={drawerState.initialTab}
+          btcPrice={btcPrice}
+          onClose={() => setDrawerState(null)}
+          onDelete={handleDelete}
+          onUpdate={w => {
+            setWallets(prev => prev.map(x => x.id === w.id ? w : x))
+            setDrawerState(prev => prev ? { ...prev, wallet: w } : null)
+          }}
+        />
+      )}
     </div>
   )
 }

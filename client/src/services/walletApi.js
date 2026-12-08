@@ -5,8 +5,10 @@ function authHeaders() {
   if (!saved) return {}
   try {
     const { token } = JSON.parse(saved)
-    return { 'Authorization': `Bearer ${token}` }
-  } catch { return {} }
+    return { Authorization: `Bearer ${token}` }
+  } catch {
+    return {}
+  }
 }
 
 function userId() {
@@ -15,7 +17,21 @@ function userId() {
   try {
     const { user } = JSON.parse(saved)
     return user.id
-  } catch { return '' }
+  } catch {
+    return ''
+  }
+}
+
+async function handleResponseError(res, fallbackMsg) {
+  const err = await res.json().catch(() => ({ error: fallbackMsg || res.statusText }))
+  if (res.status === 401 && err.code === 'invalid_session') {
+    window.dispatchEvent(new CustomEvent('auth:expired'))
+  }
+  throw new Error(err.error || fallbackMsg || `HTTP ${res.status}`)
+}
+
+export async function getServerInfo() {
+  return apiGet(`${BASE}/info`)
 }
 
 export async function register(email, username, password) {
@@ -26,8 +42,8 @@ export async function login(email, password, otpCode) {
   return apiPost(`${BASE}/auth/login`, { email, password, otpCode })
 }
 
-export async function createWallet(label, tags = []) {
-  return apiPost(`${BASE}/wallets`, { label, tags })
+export async function createWallet(label, password, tags = []) {
+  return apiPost(`${BASE}/wallets`, { label, password, tags })
 }
 
 export async function importWallet(label, mnemonic, password, tags = []) {
@@ -47,10 +63,7 @@ export async function deleteWallet(id) {
     method: 'DELETE',
     headers: { ...authHeaders() },
   })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || `HTTP ${res.status}`)
-  }
+  if (!res.ok) await handleResponseError(res, 'Erro ao excluir carteira')
 }
 
 export async function getBalance(id) {
@@ -75,10 +88,7 @@ export async function updateWalletTags(id, tags) {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ tags }),
   })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || `HTTP ${res.status}`)
-  }
+  if (!res.ok) await handleResponseError(res, 'Erro ao atualizar tags')
   return res.json()
 }
 
@@ -103,7 +113,12 @@ export async function deleteContact(id) {
     method: 'DELETE',
     headers: { ...authHeaders() },
   })
-  if (!res.ok) throw new Error('Erro ao excluir contato')
+  if (!res.ok) await handleResponseError(res, 'Erro ao excluir contato')
+}
+
+export async function listNotes(txId) {
+  const query = txId ? `?txId=${encodeURIComponent(txId)}` : ''
+  return apiGet(`${BASE}/users/${userId()}/notes${query}`)
 }
 
 export async function createNote(txId, content) {
@@ -115,7 +130,7 @@ export async function deleteNote(id) {
     method: 'DELETE',
     headers: { ...authHeaders() },
   })
-  if (!res.ok) throw new Error('Erro ao excluir nota')
+  if (!res.ok) await handleResponseError(res, 'Erro ao excluir nota')
 }
 
 export async function setupTotp() {
@@ -123,10 +138,7 @@ export async function setupTotp() {
     method: 'POST',
     headers: { ...authHeaders() },
   })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || `HTTP ${res.status}`)
-  }
+  if (!res.ok) await handleResponseError(res, 'Erro ao configurar 2FA')
   return res.json()
 }
 
@@ -152,10 +164,7 @@ export async function listTransfers() {
 
 async function apiGet(url) {
   const res = await fetch(url, { headers: { ...authHeaders() } })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || `HTTP ${res.status}`)
-  }
+  if (!res.ok) await handleResponseError(res)
   return res.json()
 }
 
@@ -165,9 +174,6 @@ async function apiPost(url, body) {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }))
-    throw new Error(err.error || `HTTP ${res.status}`)
-  }
+  if (!res.ok) await handleResponseError(res)
   return res.json()
 }

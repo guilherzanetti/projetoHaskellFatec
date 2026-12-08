@@ -55,13 +55,17 @@ instance FromJSON StoredWallet where
       (Wallet wid uid lbl addr cAt tags wo) ek
 
 data CreateWalletRequest = CreateWalletRequest
-  { cwrLabel :: !Text
-  , cwrTags  :: ![Text]
+  { cwrLabel    :: !Text
+  , cwrPassword :: !Text
+  , cwrTags     :: ![Text]
   } deriving (Show)
 
 instance FromJSON CreateWalletRequest where
   parseJSON = withObject "CreateWalletRequest" $ \v ->
-    CreateWalletRequest <$> v .: "label" <*> v .:? "tags" .!= []
+    CreateWalletRequest
+      <$> v .: "label"
+      <*> v .: "password"
+      <*> v .:? "tags" .!= []
 
 data CreateWalletResponse = CreateWalletResponse
   { crWallet   :: !Wallet
@@ -255,19 +259,23 @@ instance ToJSON PriceResponse where
   toJSON p = object [ "brl" .= prBrl p ]
 
 data ConsolidatedBalance = ConsolidatedBalance
-  { cbTotalBtc :: !Double
-  , cbTotalBrl :: !Double
-  , cbWallets  :: !Int
+  { cbTotalBtc           :: !Double
+  , cbTotalBrl           :: !Double
+  , cbWallets            :: !Int
+  , cbUnavailableWallets :: !Int
+  , cbPriceAvailable     :: !Bool
   } deriving (Show)
 
 instance ToJSON ConsolidatedBalance where
   toJSON cb = object
-    [ "totalBtc" .= cbTotalBtc cb
-    , "totalBrl" .= cbTotalBrl cb
-    , "wallets"  .= cbWallets cb
+    [ "totalBtc"           .= cbTotalBtc cb
+    , "totalBrl"           .= cbTotalBrl cb
+    , "wallets"            .= cbWallets cb
+    , "unavailableWallets" .= cbUnavailableWallets cb
+    , "priceAvailable"     .= cbPriceAvailable cb
     ]
 
--- P2P Off-Chain Transfers
+-- P2P Off-Chain Simulated Credits
 
 data TransferRequest = TransferRequest
   { trRecipientEmail :: !Text
@@ -285,11 +293,11 @@ instance FromJSON TransferRequest where
       <*> v .:? "otpCode"
 
 data TransferResponse = TransferResponse
-  { trsId        :: !Text
-  , trsFromUser  :: !Text
-  , trsToUser    :: !Text
+  { trsId         :: !Text
+  , trsFromUser   :: !Text
+  , trsToUser     :: !Text
   , trsAmountSats :: !Integer
-  , trsCreatedAt :: !Text
+  , trsCreatedAt  :: !Text
   } deriving (Show)
 
 instance ToJSON TransferResponse where
@@ -302,9 +310,9 @@ instance ToJSON TransferResponse where
     ]
 
 data InternalBalance = InternalBalance
-  { ibWalletId     :: !Text
-  , ibUserId       :: !Text
-  , ibBalanceSats  :: !Integer
+  { ibWalletId    :: !Text
+  , ibUserId      :: !Text
+  , ibBalanceSats :: !Integer
   } deriving (Show)
 
 instance ToJSON InternalBalance where
@@ -315,20 +323,24 @@ instance ToJSON InternalBalance where
     ]
 
 data CombinedBalance = CombinedBalance
-  { cbOnChainSats   :: !Integer
-  , cbOffChainSats  :: !Integer
-  , cbTotalSats     :: !Integer
-  , cbOnChainBtc    :: !Double
-  , cbOffChainBtc   :: !Double
-  , cbCombinedBtc   :: !Double
+  { cbOnChainAvailable :: !Bool
+  , cbOnChainError     :: !(Maybe Text)
+  , cbOnChainSats      :: !Integer
+  , cbOffChainSats     :: !Integer
+  , cbTotalSats        :: !Integer
+  , cbOnChainBtc       :: !Double
+  , cbOffChainBtc      :: !Double
+  , cbCombinedBtc      :: !Double
   } deriving (Show)
 
 instance ToJSON CombinedBalance where
   toJSON cb = object
-    [ "onChainSats"  .= cbOnChainSats cb
-    , "offChainSats" .= cbOffChainSats cb
-    , "totalSats"    .= cbTotalSats cb
-    , "onChainBtc"   .= cbOnChainBtc cb
-    , "offChainBtc"  .= cbOffChainBtc cb
-    , "totalBtc"     .= cbCombinedBtc cb
+    [ "onChainAvailable" .= cbOnChainAvailable cb
+    , "onChainError"     .= cbOnChainError cb
+    , "onChainSats"      .= cbOnChainSats cb
+    , "offChainSats"     .= cbOffChainSats cb
+    , "totalSats"        .= cbTotalSats cb
+    , "onChainBtc"       .= cbOnChainBtc cb
+    , "offChainBtc"      .= cbOffChainBtc cb
+    , "totalBtc"         .= cbCombinedBtc cb
     ]

@@ -6,10 +6,9 @@ import WalletStore
 import WalletTypes
 import UserTypes
 import Crypto
-import qualified Data.Text as T
 
 spec :: Spec
-spec = beforeAll (setupTestStore) $ do
+spec = beforeAll setupTestStore $ do
   describe "Internal balance operations" $ do
     it "starts with zero balance" $ \store -> do
       bal <- storeGetInternalBalance store "user1" "wallet1"
@@ -71,8 +70,10 @@ spec = beforeAll (setupTestStore) $ do
       wallets <- storeListWallets store "user1"
       length wallets `shouldSatisfy` (>= 1)
 
-    it "deletes wallet" $ \store -> do
-      deleted <- storeDeleteWallet store "w1"
+    it "deletes wallet scoped to owner" $ \store -> do
+      wrongOwner <- storeDeleteWallet store "user2" "w1"
+      wrongOwner `shouldBe` False
+      deleted <- storeDeleteWallet store "user1" "w1"
       deleted `shouldBe` True
       found <- storeFindWallet store "w1"
       found `shouldSatisfy` isNothing
@@ -84,19 +85,19 @@ spec = beforeAll (setupTestStore) $ do
       contacts <- storeListContacts store "user1"
       length contacts `shouldSatisfy` (>= 1)
 
-    it "deletes contact" $ \store -> do
-      deleted <- storeDeleteContact store "c1"
+    it "deletes contact scoped to owner" $ \store -> do
+      deleted <- storeDeleteContact store "user1" "c1"
       deleted `shouldBe` True
 
   describe "Note operations" $ do
-    it "saves and lists notes" $ \store -> do
+    it "saves, lists, and deletes notes" $ \store -> do
       let note = TxNote "n1" "user1" "txhash123" "Minha nota"
       storeSaveNote store note
       notes <- storeListNotes store "user1" "txhash123"
       length notes `shouldBe` 1
-
-    it "deletes note" $ \store -> do
-      deleted <- storeDeleteNote store "n1"
+      allNotes <- storeListAllNotes store "user1"
+      length allNotes `shouldBe` 1
+      deleted <- storeDeleteNote store "user1" "n1"
       deleted `shouldBe` True
 
 isJust :: Maybe a -> Bool
@@ -108,4 +109,4 @@ isNothing (Just _) = False
 isNothing Nothing  = True
 
 setupTestStore :: IO AppStore
-setupTestStore = LocalStore.newLocalStore "test_data.db"
+setupTestStore = LocalStore.newLocalStore ":memory:"

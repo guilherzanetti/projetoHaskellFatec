@@ -1,14 +1,15 @@
 import { useState, useEffect, useCallback } from 'react'
+import { CopyIcon, CheckIcon, CloseIcon } from './Icons'
 
 export default function MnemonicModal({ mnemonic, walletLabel, onClose }) {
   const [confirmed, setConfirmed] = useState(false)
   const [copied, setCopied] = useState(false)
   const [canClose, setCanClose] = useState(false)
 
-  const words = mnemonic ? mnemonic.trim().split(' ') : []
+  const words = mnemonic ? mnemonic.trim().split(/\s+/) : []
 
   useEffect(() => {
-    const t = setTimeout(() => setCanClose(true), 5000)
+    const t = setTimeout(() => setCanClose(true), 4000)
     return () => clearTimeout(t)
   }, [])
 
@@ -24,45 +25,55 @@ export default function MnemonicModal({ mnemonic, walletLabel, onClose }) {
   }, [confirmed, onClose])
 
   useEffect(() => {
-    const handler = e => { if (e.key === 'Escape' && confirmed) handleClose() }
+    const handler = e => { if (e.key === 'Escape' && confirmed && canClose) handleClose() }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [confirmed, handleClose])
+  }, [confirmed, canClose, handleClose])
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
       <div className="modal-content glass-panel" style={{ maxWidth: '520px' }}>
         <div className="modal-header">
           <div>
-            <h2>Seed Phrase</h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{walletLabel}</p>
+            <h2>Frase de Recuperação</h2>
+            <p className="modal-subtitle">{walletLabel}</p>
           </div>
-          {confirmed && canClose && <button className="btn-close" onClick={handleClose}>X</button>}
+          {confirmed && canClose && (
+            <button type="button" className="btn-close" onClick={handleClose} aria-label="Fechar">
+              <CloseIcon size={16} />
+            </button>
+          )}
         </div>
 
         <div className="modal-warning modal-warning--error">
-          <strong>Atencao:</strong> Esta e sua unica chance de ver estas palavras. Quem tiver acesso a elas controla seus fundos.
+          <strong>Atenção:</strong> Esta é sua única chance de visualizar estas palavras. Quem tiver acesso a elas controla seus fundos.
         </div>
 
         <div className="mnemonic-grid">
           {words.map((word, i) => (
             <div key={i} className="mnemonic-word">
-              <span>{i + 1}</span> {word}
+              <span>{i + 1}</span>
+              <strong>{word}</strong>
             </div>
           ))}
         </div>
 
-        <button className="btn-outline" onClick={handleCopy} style={{ width: '100%', borderColor: copied ? 'var(--success)' : undefined, color: copied ? 'var(--success)' : undefined }}>
-          {copied ? 'Copiado' : 'Copiar palavras'}
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={handleCopy}
+          style={{ width: '100%', borderColor: copied ? 'var(--success)' : undefined, color: copied ? 'var(--success)' : undefined }}
+        >
+          {copied ? <><CheckIcon size={15} /><span>Palavras copiadas</span></> : <><CopyIcon size={15} /><span>Copiar palavras</span></>}
         </button>
 
-        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-          <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} style={{ marginTop: '0.2rem' }} />
-          <span>Anotei as palavras em local seguro e entendo que nao ha como recupera-las.</span>
+        <label style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start', cursor: 'pointer', fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+          <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} style={{ marginTop: '0.2rem', accentColor: 'var(--accent)' }} />
+          <span>Anotei as palavras em local seguro e entendo que não há como recuperá-las depois.</span>
         </label>
 
-        <button className="btn-primary" onClick={handleClose} disabled={!confirmed || !canClose} style={{ width: '100%' }}>
-          {!canClose ? 'Aguarde...' : !confirmed ? 'Confirme acima' : 'Fechar'}
+        <button type="button" className="btn-primary btn-accent" onClick={handleClose} disabled={!confirmed || !canClose} style={{ width: '100%' }}>
+          {!canClose ? 'Aguarde um instante...' : !confirmed ? 'Confirme a anotação acima' : 'Concluir e Fechar'}
         </button>
       </div>
     </div>

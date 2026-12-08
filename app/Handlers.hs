@@ -12,7 +12,7 @@ import Data.Time.Clock (getCurrentTime)
 import Data.Time.Format (formatTime, defaultTimeLocale)
 import Data.UUID.V4 (nextRandom)
 import qualified Data.UUID as UUID
-import Control.Monad (when, unless)
+import Control.Monad (when, unless, forM_)
 import Control.Monad.IO.Class (liftIO)
 
 import Crypto
@@ -61,7 +61,8 @@ type UserRoutes =
        :<|> Capture "contactId" Text :> DeleteNoContent
        )
   :<|> "notes" :> (
-            ReqBody '[JSON] NoteRequest :> Post '[JSON] TxNote
+            QueryParam "txId" Text :> Get '[JSON] [TxNote]
+       :<|> ReqBody '[JSON] NoteRequest :> Post '[JSON] TxNote
        :<|> Capture "noteId" Text :> DeleteNoContent
        )
   :<|> "totp" :> "setup" :> Post '[JSON] TotpSetupResponse
@@ -73,6 +74,8 @@ data Config = Config
   { cfgGenerateScript :: !FilePath
   , cfgImportScript   :: !FilePath
   , cfgSendScript     :: !FilePath
+  , cfgPythonBin      :: !FilePath
+  , cfgNetwork        :: !Text
   }
 
 newtype TagUpdateRequest = TagUpdateRequest { turTags :: [Text] }
@@ -92,18 +95,18 @@ protectedServer store cfg = walletRoutes store cfg :<|> transferRoutes store :<|
 
 walletRoutes :: AppStore -> Config -> Maybe Text -> Server WalletRoutes
 walletRoutes store cfg mAuth =
-       createHandler     store cfg mAuth
-  :<|> importHandler     store cfg mAuth
-  :<|> importWatchHandler store mAuth
-  :<|> feeEstHandler
-  :<|> listHandler       store mAuth
-  :<|> consolidatedHandler store mAuth
+       createHandler       store cfg mAuth
+  :<|> importHandler       store cfg mAuth
+  :<|> importWatchHandler  store cfg mAuth
+  :<|> feeEstHandler       cfg
+  :<|> listHandler         store mAuth
+  :<|> consolidatedHandler store cfg mAuth
   :<|> priceHandler
-  :<|> balanceHandler    store mAuth
-  :<|> txHandler         store mAuth
-  :<|> sendHandler       store cfg mAuth
-  :<|> updateTagsHandler store mAuth
-  :<|> deleteHandler     store mAuth
+  :<|> balanceHandler      store cfg mAuth
+  :<|> txHandler           store cfg mAuth
+  :<|> sendHandler         store cfg mAuth
+  :<|> updateTagsHandler   store mAuth
+  :<|> deleteHandler       store mAuth
 
 transferRoutes :: AppStore -> Maybe Text -> Server TransferRoutes
 transferRoutes store mAuth =
@@ -121,20 +124,34 @@ userRoutes store uid mAuth =
 
 registerHandler :: AppStore -> RegisterRequest -> Handler AuthResponse
 registerHandler store req = do
-  existing <- liftIO $ storeFindUserByEmail store (rrEmail req)
+  let email = T.toLower (T.strip (rrEmail req))
+      mUsername = T.strip <$> rrUsername req
+  when (T.null email || not (T.isInfixOf "@" email) || not (T.isInfixOf "." email)) $
+    throwError $ errFor 400 "Email invalido"
+  when (T.length (rrPassword req) < 6) $
+    throwError $ errFor 400 "Senha deve ter pelo menos 6 caracteres"
+  case mUsername of
+    Just un | not (T.null un) && (T.length un < 3 || T.length un > 30) ->
+      throwError $ errFor 400 "Username deve ter entre 3 e 30 caracteres"
+    _ -> pure ()
+  existing <- liftIO $ storeFindUserByEmail store email
   case existing of
     Just _  -> throwError $ errFor 409 "Email ja cadastrado"
     Nothing -> do
       uid <- liftIO $ T.pack . UUID.toString <$> nextRandom
       ph  <- liftIO $ hashPassword (rrPassword req)
-      let user = User uid (rrEmail req) (rrUsername req) ph Nothing False
+      let cleanUsername = case mUsername of
+            Just un | not (T.null un) -> Just un
+            _                         -> Nothing
+          user = User uid email cleanUsername ph Nothing False
       liftIO $ storeRegisterUser store user
       token <- liftIO $ createJWT uid
       pure $ AuthResponse token user
 
 loginHandler :: AppStore -> LoginRequest -> Handler AuthResponse
 loginHandler store req = do
-  mUser <- liftIO $ storeFindUserByEmail store (lrEmail req)
+  let email = T.toLower (T.strip (lrEmail req))
+  mUser <- liftIO $ storeFindUserByEmail store email
   case mUser of
     Nothing -> throwError $ errFor 401 "Credenciais invalidas"
     Just user
@@ -156,46 +173,61 @@ loginHandler store req = do
 createHandler :: AppStore -> Config -> Maybe Text -> CreateWalletRequest -> Handler CreateWalletResponse
 createHandler store cfg mAuth req = do
   uid <- requireAuth mAuth
-  gw  <- liftIO (generateWallet (cfgGenerateScript cfg)) >>= orServerError 500
-  encKey <- liftIO $ encryptPrivateKey uid (gwPrivateKey gw)
-  makeAndSave store uid (cwrLabel req) (cwrTags req) False gw (Just encKey)
+  let label = T.strip (cwrLabel req)
+  when (T.null label) $
+    throwError $ errFor 400 "Nome da carteira obrigatorio"
+  when (T.length (cwrPassword req) < 6) $
+    throwError $ errFor 400 "Senha deve ter pelo menos 6 caracteres"
+  mUser <- liftIO $ storeFindUserById store uid
+  user  <- maybe (throwError err404) pure mUser
+  unless (verifyPassword (cwrPassword req) (uPasswordHash user)) $
+    throwError $ errFor 401 "Senha da conta incorreta"
+  gw <- liftIO (generateWallet (cfgPythonBin cfg) (cfgNetwork cfg) (cfgGenerateScript cfg)) >>= orServerError 500
+  encKey <- liftIO $ encryptPrivateKey (cwrPassword req) (gwPrivateKey gw)
+  makeAndSave store uid label (cwrTags req) False gw (Just encKey)
 
 importHandler :: AppStore -> Config -> Maybe Text -> ImportWalletRequest -> Handler CreateWalletResponse
 importHandler store cfg mAuth req = do
   uid <- requireAuth mAuth
-  gw  <- liftIO (importWallet (cfgImportScript cfg) (iwrMnemonic req)) >>= orServerError 400
+  let label = T.strip (iwrLabel req)
+  when (T.null label) $
+    throwError $ errFor 400 "Nome da carteira obrigatorio"
+  when (T.length (iwrPassword req) < 6) $
+    throwError $ errFor 400 "Senha de criptografia deve ter pelo menos 6 caracteres"
+  gw <- liftIO (importWallet (cfgPythonBin cfg) (cfgNetwork cfg) (cfgImportScript cfg) (iwrMnemonic req)) >>= orServerError 400
   encKey <- liftIO $ encryptPrivateKey (iwrPassword req) (gwPrivateKey gw)
-  makeAndSave store uid (iwrLabel req) (iwrTags req) False gw (Just encKey)
+  makeAndSave store uid label (iwrTags req) False gw (Just encKey)
 
-importWatchHandler :: AppStore -> Maybe Text -> ImportWatchOnlyRequest -> Handler Wallet
-importWatchHandler store mAuth req = do
+importWatchHandler :: AppStore -> Config -> Maybe Text -> ImportWatchOnlyRequest -> Handler Wallet
+importWatchHandler store cfg mAuth req = do
   uid <- requireAuth mAuth
-  wid  <- liftIO $ T.pack . UUID.toString <$> nextRandom
-  now  <- liftIO $ T.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" <$> getCurrentTime
-  let wallet = Wallet wid uid (worLabel req) (worAddress req) now (worTags req) True
+  let label = T.strip (worLabel req)
+      addr  = T.strip (worAddress req)
+  when (T.null label) $
+    throwError $ errFor 400 "Nome da carteira obrigatorio"
+  unless (isValidBitcoinAddress (cfgNetwork cfg) addr) $
+    throwError $ errFor 400 "Endereco Bitcoin invalido para a rede configurada"
+  wid <- liftIO $ T.pack . UUID.toString <$> nextRandom
+  now <- liftIO $ T.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" <$> getCurrentTime
+  let wallet = Wallet wid uid label addr now (worTags req) True
       stored = StoredWallet wallet Nothing
   liftIO $ storeSaveWallet store stored
   pure wallet
 
-feeEstHandler :: Handler FeeEstimate
-feeEstHandler = liftIO fetchFeeEstimate >>= orServerError 502
+feeEstHandler :: Config -> Handler FeeEstimate
+feeEstHandler cfg = liftIO (fetchFeeEstimate (cfgNetwork cfg)) >>= orServerError 502
 
 listHandler :: AppStore -> Maybe Text -> Handler [Wallet]
 listHandler store mAuth = do
   uid <- requireAuth mAuth
   liftIO $ map swPublic <$> storeListWallets store uid
 
-consolidatedHandler :: AppStore -> Maybe Text -> Handler ConsolidatedBalance
-consolidatedHandler store mAuth = do
+consolidatedHandler :: AppStore -> Config -> Maybe Text -> Handler ConsolidatedBalance
+consolidatedHandler store cfg mAuth = do
   uid <- requireAuth mAuth
   wallets <- liftIO $ storeListWallets store uid
   let addrs = map (wAddress . swPublic) wallets
-      getBal addr = do
-        result <- fetchBalance addr
-        case result of
-          Left err -> pure (Left err)
-          Right b  -> pure (Right b)
-  result <- liftIO $ fetchConsolidatedBalance getBal addrs
+  result <- liftIO $ fetchConsolidatedBalance (fetchBalance (cfgNetwork cfg)) addrs
   case result of
     Right cb -> pure cb
     Left err -> throwError $ errFor 502 err
@@ -207,32 +239,43 @@ priceHandler = do
     Right p  -> pure $ PriceResponse p
     Left err -> throwError $ errFor 502 err
 
-balanceHandler :: AppStore -> Maybe Text -> Text -> Handler CombinedBalance
-balanceHandler store mAuth wid = do
+balanceHandler :: AppStore -> Config -> Maybe Text -> Text -> Handler CombinedBalance
+balanceHandler store cfg mAuth wid = do
   uid <- requireAuth mAuth
   sw  <- requireWallet store uid wid
   let addr = wAddress (swPublic sw)
-  balResult <- liftIO $ fetchBalance addr
+  balResult <- liftIO $ fetchBalance (cfgNetwork cfg) addr
   offChain  <- liftIO $ storeGetInternalBalance store uid wid
   case balResult of
-    Left _ -> pure $ CombinedBalance 0 offChain offChain 0 (satsToBtc offChain) (satsToBtc offChain)
+    Left err ->
+      pure $ CombinedBalance
+        { cbOnChainAvailable = False
+        , cbOnChainError     = Just (T.pack err)
+        , cbOnChainSats      = 0
+        , cbOffChainSats     = offChain
+        , cbTotalSats        = 0
+        , cbOnChainBtc       = 0
+        , cbOffChainBtc      = satsToBtc offChain
+        , cbCombinedBtc      = 0
+        }
     Right br -> do
       let onChain = brConfirmedSats br
-          total   = onChain + offChain
       pure $ CombinedBalance
-        { cbOnChainSats  = onChain
-        , cbOffChainSats = offChain
-        , cbTotalSats    = total
-        , cbOnChainBtc   = satsToBtc onChain
-        , cbOffChainBtc  = satsToBtc offChain
-        , cbCombinedBtc  = satsToBtc total
+        { cbOnChainAvailable = True
+        , cbOnChainError     = Nothing
+        , cbOnChainSats      = onChain
+        , cbOffChainSats     = offChain
+        , cbTotalSats        = onChain
+        , cbOnChainBtc       = satsToBtc onChain
+        , cbOffChainBtc      = satsToBtc offChain
+        , cbCombinedBtc      = satsToBtc onChain
         }
 
-txHandler :: AppStore -> Maybe Text -> Text -> Handler Value
-txHandler store mAuth wid = do
+txHandler :: AppStore -> Config -> Maybe Text -> Text -> Handler Value
+txHandler store cfg mAuth wid = do
   uid <- requireAuth mAuth
   sw  <- requireWallet store uid wid
-  liftIO (fetchTransactions (wAddress (swPublic sw))) >>= orServerError 502
+  liftIO (fetchTransactions (cfgNetwork cfg) (wAddress (swPublic sw))) >>= orServerError 502
 
 sendHandler :: AppStore -> Config -> Maybe Text -> Text -> SendRequest -> Handler SendResponse
 sendHandler store cfg mAuth wid req = do
@@ -240,44 +283,78 @@ sendHandler store cfg mAuth wid req = do
   sw  <- requireWallet store uid wid
   when (wWatchOnly (swPublic sw)) $
     throwError $ errFor 400 "Carteira watch-only nao pode enviar"
+  when (srAmountBtc req <= 0) $
+    throwError $ errFor 400 "Valor de envio deve ser positivo"
+  when (srFeeRateSatVbyte req <= 0) $
+    throwError $ errFor 400 "Taxa deve ser positiva"
+  let recipient = T.strip (srRecipient req)
+  unless (isValidBitcoinAddress (cfgNetwork cfg) recipient) $
+    throwError $ errFor 400 "Endereco de destino invalido para a rede configurada"
   mUser <- liftIO $ storeFindUserById store uid
   case mUser of
     Nothing -> throwError err404
     Just user -> do
+      when (uTotpEnabled user) $
+        case srOtpCode req of
+          Nothing  -> throwError $ errFor 403 "Codigo OTP necessario"
+          Just code -> do
+            valid <- liftIO $ verifyTOTP (maybe "" id (uTotpSecret user)) code
+            unless valid $ throwError $ errFor 401 "Codigo OTP invalido"
       case swEncryptedKey sw of
         Nothing -> throwError $ errFor 400 "Chave privada nao disponivel"
         Just encKey -> do
-          mPk <- liftIO $ decryptPrivateKey (srPassword req) encKey
+          mPk <- liftIO $ decryptWalletKeyWithLegacyFallback store user wid encKey (srPassword req)
           case mPk of
             Nothing -> throwError $ errFor 401 "Senha incorreta para descriptografar"
             Just pk -> do
-              when (uTotpEnabled user) $
-                case srOtpCode req of
-                  Nothing  -> throwError $ errFor 403 "Codigo OTP necessario"
-                  Just code -> do
-                    valid <- liftIO $ verifyTOTP (maybe "" id (uTotpSecret user)) code
-                    unless valid $ throwError $ errFor 401 "Codigo OTP invalido"
               let addr = wAddress (swPublic sw)
-              txHash <- liftIO (sendBitcoin (cfgSendScript cfg) pk addr (srRecipient req) (srAmountBtc req) (srFeeRateSatVbyte req))
+              txHash <- liftIO (sendBitcoin (cfgPythonBin cfg) (cfgNetwork cfg) (cfgSendScript cfg) pk addr recipient (srAmountBtc req) (srFeeRateSatVbyte req))
                           >>= orServerError 400
               pure $ SendResponse txHash
+
+-- | Decrypts a wallet key using the supplied password.
+-- For legacy wallets created before v2 (encrypted with userId), verifies the
+-- user's account password first, recovers the key, and transparently upgrades
+-- the stored ciphertext to v2 encrypted with the user's password.
+decryptWalletKeyWithLegacyFallback :: AppStore -> User -> Text -> Text -> Text -> IO (Maybe Text)
+decryptWalletKeyWithLegacyFallback store user wid encKey password = do
+  direct <- decryptPrivateKey password encKey
+  case direct of
+    Just pk -> do
+      when (isLegacyEncryptedKey encKey) $ do
+        upgraded <- encryptPrivateKey password pk
+        _ <- storeUpdateWalletEncryptedKey store (uId user) wid upgraded
+        pure ()
+      pure (Just pk)
+    Nothing
+      | isLegacyEncryptedKey encKey && verifyPassword password (uPasswordHash user) -> do
+          legacyPk <- decryptPrivateKey (uId user) encKey
+          case legacyPk of
+            Nothing -> pure Nothing
+            Just pk -> do
+              upgraded <- encryptPrivateKey password pk
+              _ <- storeUpdateWalletEncryptedKey store (uId user) wid upgraded
+              pure (Just pk)
+      | otherwise -> pure Nothing
 
 updateTagsHandler :: AppStore -> Maybe Text -> Text -> TagUpdateRequest -> Handler Wallet
 updateTagsHandler store mAuth wid req = do
   uid <- requireAuth mAuth
   _   <- requireWallet store uid wid
-  ok <- liftIO $ storeUpdateWalletTags store wid (turTags req)
+  ok  <- liftIO $ storeUpdateWalletTags store uid wid (turTags req)
   if ok
     then do
-      Just sw <- liftIO $ storeFindWallet store wid
-      pure $ swPublic sw
+      mSw <- liftIO $ storeFindWallet store wid
+      case mSw of
+        Just sw -> pure $ swPublic sw
+        Nothing -> throwError err404
     else throwError err404
 
 deleteHandler :: AppStore -> Maybe Text -> Text -> Handler NoContent
 deleteHandler store mAuth wid = do
   uid <- requireAuth mAuth
   _   <- requireWallet store uid wid
-  removed <- liftIO $ storeDeleteWallet store wid
+  removed <- liftIO $ storeDeleteWallet store uid wid
   if removed then pure NoContent else throwError err404
 
 contactsHandler :: AppStore -> Text -> Maybe Text -> Server
@@ -295,32 +372,47 @@ contactsHandler store uid mAuth =
       liftIO $ storeListContacts store uid
     createContactH req = do
       _ <- requireAuthFor uid mAuth
+      let name = T.strip (crName req)
+          addr = T.strip (crAddress req)
+      when (T.null name || T.null addr) $
+        throwError $ errFor 400 "Nome e endereco sao obrigatorios"
       cid <- liftIO $ T.pack . UUID.toString <$> nextRandom
-      let contact = Contact cid uid (crName req) (crAddress req)
+      let contact = Contact cid uid name addr
       liftIO $ storeSaveContact store contact
       pure contact
     deleteContactH cid = do
       _ <- requireAuthFor uid mAuth
-      removed <- liftIO $ storeDeleteContact store cid
+      removed <- liftIO $ storeDeleteContact store uid cid
       if removed then pure NoContent else throwError err404
 
 notesHandler :: AppStore -> Text -> Maybe Text -> Server
-  (    ReqBody '[JSON] NoteRequest :> Post '[JSON] TxNote
+  (    QueryParam "txId" Text :> Get '[JSON] [TxNote]
+  :<|> ReqBody '[JSON] NoteRequest :> Post '[JSON] TxNote
   :<|> Capture "noteId" Text :> DeleteNoContent
   )
 notesHandler store uid mAuth =
-       createNoteH
+       listNotesH
+  :<|> createNoteH
   :<|> deleteNoteH
   where
+    listNotesH mTxId = do
+      _ <- requireAuthFor uid mAuth
+      case mTxId of
+        Just txid | not (T.null (T.strip txid)) -> liftIO $ storeListNotes store uid (T.strip txid)
+        _                                       -> liftIO $ storeListAllNotes store uid
     createNoteH req = do
       _ <- requireAuthFor uid mAuth
+      let txid    = T.strip (nrTxId req)
+          content = T.strip (nrContent req)
+      when (T.null txid || T.null content) $
+        throwError $ errFor 400 "txId e conteudo sao obrigatorios"
       nid <- liftIO $ T.pack . UUID.toString <$> nextRandom
-      let note = TxNote nid uid (nrTxId req) (nrContent req)
+      let note = TxNote nid uid txid content
       liftIO $ storeSaveNote store note
       pure note
     deleteNoteH nid = do
       _ <- requireAuthFor uid mAuth
-      removed <- liftIO $ storeDeleteNote store nid
+      removed <- liftIO $ storeDeleteNote store uid nid
       if removed then pure NoContent else throwError err404
 
 totpSetupHandler :: AppStore -> Text -> Maybe Text -> Handler TotpSetupResponse
@@ -331,6 +423,8 @@ totpSetupHandler store uid mAuth = do
   case mUser of
     Nothing -> throwError err404
     Just user -> do
+      when (uTotpEnabled user) $
+        throwError $ errFor 409 "2FA ja esta ativo; reconfiguracao exige recuperacao autenticada"
       liftIO $ storeUpdateUser store user { uTotpSecret = Just secret }
       pure $ TotpSetupResponse secret (totpUri secret (uEmail user))
 
@@ -363,6 +457,23 @@ changePasswordHandler store uid mAuth req = do
         throwError $ errFor 401 "Senha atual incorreta"
       when (T.length (cprNewPassword req) < 6) $
         throwError $ errFor 400 "Nova senha deve ter pelo menos 6 caracteres"
+      -- Re-encrypt any wallets encrypted with current password or legacy uid
+      wallets <- liftIO $ storeListWallets store uid
+      liftIO $ forM_ wallets $ \sw ->
+        case swEncryptedKey sw of
+          Nothing -> pure ()
+          Just encKey -> do
+            mPk <- decryptPrivateKey (cprCurrentPassword req) encKey
+            mPk' <- case mPk of
+              Just pk -> pure (Just pk)
+              Nothing | isLegacyEncryptedKey encKey -> decryptPrivateKey uid encKey
+              Nothing -> pure Nothing
+            case mPk' of
+              Nothing -> pure ()
+              Just pk -> do
+                reEncrypted <- encryptPrivateKey (cprNewPassword req) pk
+                _ <- storeUpdateWalletEncryptedKey store uid (wId (swPublic sw)) reEncrypted
+                pure ()
       newHash <- liftIO $ hashPassword (cprNewPassword req)
       let updated = user { uPasswordHash = newHash }
       liftIO $ storeUpdateUser store updated
@@ -375,11 +486,12 @@ changeUsernameHandler store uid mAuth req = do
   case mUser of
     Nothing -> throwError err404
     Just user -> do
-      when (T.length (curUsername req) < 3) $
+      let un = T.strip (curUsername req)
+      when (T.length un < 3) $
         throwError $ errFor 400 "Username deve ter pelo menos 3 caracteres"
-      when (T.length (curUsername req) > 30) $
+      when (T.length un > 30) $
         throwError $ errFor 400 "Username deve ter no maximo 30 caracteres"
-      let updated = user { uUsername = Just (curUsername req) }
+      let updated = user { uUsername = Just un }
       liftIO $ storeUpdateUser store updated
       pure updated
 
@@ -390,53 +502,33 @@ transferHandler :: AppStore -> Maybe Text -> TransferRequest -> Handler Transfer
 transferHandler store mAuth req = do
   fromUid <- requireAuth mAuth
   when (trAmountSats req <= 0) $ throwError $ errFor 400 "Valor deve ser positivo"
-  mRecipient <- liftIO $ storeFindUserByEmail store (trRecipientEmail req)
+  fromUser <- liftIO (storeFindUserById store fromUid) >>= maybe (throwError err404) pure
+  unless (verifyPassword (trPassword req) (uPasswordHash fromUser)) $
+    throwError $ errFor 401 "Senha incorreta"
+  let recipientEmail = T.toLower (T.strip (trRecipientEmail req))
+  mRecipient <- liftIO $ storeFindUserByEmail store recipientEmail
   case mRecipient of
     Nothing -> throwError $ errFor 404 "Destinatario nao encontrado"
     Just toUser -> do
       when (uId toUser == fromUid) $ throwError $ errFor 400 "Nao pode enviar para si mesmo"
-      fromUser <- liftIO (storeFindUserById store fromUid) >>= maybe (throwError err404) pure
       when (uTotpEnabled fromUser) $
         case trOtpCode req of
           Nothing  -> throwError $ errFor 403 "Codigo OTP necessario"
           Just code -> do
             valid <- liftIO $ verifyTOTP (maybe "" id (uTotpSecret fromUser)) code
             unless valid $ throwError $ errFor 401 "Codigo OTP invalido"
-      fromWallets <- liftIO $ storeListWallets store fromUid
-      let nonWatch = filter (not . wWatchOnly . swPublic) fromWallets
-      found <- liftIO $ findWalletWithBalance store fromUid nonWatch (trAmountSats req)
-      case found of
-        Nothing -> throwError $ errFor 400 "Saldo off-chain insuficiente em todas as carteiras"
-        Just (fromWid, currentBal) -> do
-          let newFromBal = currentBal - trAmountSats req
-          liftIO $ storeUpdateInternalBalance store fromUid fromWid newFromBal
-          toWallets <- liftIO $ storeListWallets store (uId toUser)
-          let toWid = case filter (not . wWatchOnly . swPublic) toWallets of
-                (w:_) -> wId (swPublic w)
-                []    -> T.empty
-          if T.null toWid
-            then throwError $ errFor 400 "Destinatario nao possui carteiras para receber"
-            else do
-              toBal <- liftIO $ storeGetInternalBalance store (uId toUser) toWid
-              liftIO $ storeUpdateInternalBalance store (uId toUser) toWid (toBal + trAmountSats req)
-              tid <- liftIO $ T.pack . UUID.toString <$> nextRandom
-              liftIO $ storeSaveTransfer store tid fromUid (uId toUser) (trAmountSats req)
-              pure $ TransferResponse
-                { trsId         = tid
-                , trsFromUser   = uEmail fromUser
-                , trsToUser     = uEmail toUser
-                , trsAmountSats = trAmountSats req
-                , trsCreatedAt  = T.empty
-                }
-
-findWalletWithBalance :: AppStore -> Text -> [StoredWallet] -> Integer -> IO (Maybe (Text, Integer))
-findWalletWithBalance _ _ [] _ = pure Nothing
-findWalletWithBalance store uid (sw:rest) needed = do
-  let wid = wId (swPublic sw)
-  bal <- storeGetInternalBalance store uid wid
-  if bal >= needed
-    then pure $ Just (wid, bal)
-    else findWalletWithBalance store uid rest needed
+      tid <- liftIO $ T.pack . UUID.toString <$> nextRandom
+      execResult <- liftIO $ storeExecuteTransfer store tid fromUid (uId toUser) (trAmountSats req)
+      case execResult of
+        Left errMsg -> throwError $ errFor 400 (T.unpack errMsg)
+        Right createdAt ->
+          pure $ TransferResponse
+            { trsId         = tid
+            , trsFromUser   = uEmail fromUser
+            , trsToUser     = uEmail toUser
+            , trsAmountSats = trAmountSats req
+            , trsCreatedAt  = createdAt
+            }
 
 listTransfersHandler :: AppStore -> Maybe Text -> Handler [TransferResponse]
 listTransfersHandler store mAuth = do
@@ -448,21 +540,29 @@ listTransfersHandler store mAuth = do
     let fromEmail = maybe "unknown" uEmail fromUser
         toEmail   = maybe "unknown" uEmail toUser
     pure $ TransferResponse
-      { trsId = tid
-      , trsFromUser = fromEmail
-      , trsToUser = toEmail
+      { trsId         = tid
+      , trsFromUser   = fromEmail
+      , trsToUser     = toEmail
       , trsAmountSats = amt
-      , trsCreatedAt = cat
+      , trsCreatedAt  = cat
       }) rows
 
 requireAuth :: Maybe Text -> Handler Text
-requireAuth Nothing       = throwError $ errFor 401 "Token de autenticacao necessario"
+requireAuth Nothing = throwError $ sessionError "Token de autenticacao necessario"
 requireAuth (Just header) = do
-  let token = T.drop 7 header
+  token <- case T.words header of
+    [scheme, value] | T.toCaseFold scheme == "bearer" -> pure value
+    _ -> throwError $ sessionError "Cabecalho Authorization invalido"
   result <- liftIO $ validateJWT token
   case result of
-    Nothing  -> throwError $ errFor 401 "Token invalido ou expirado"
+    Nothing  -> throwError $ sessionError "Token invalido ou expirado"
     Just uid -> pure uid
+
+sessionError :: Text -> ServerError
+sessionError msg = err401
+  { errBody = encode $ object ["error" .= msg, "code" .= ("invalid_session" :: Text)]
+  , errHeaders = [("Content-Type", "application/json"), ("WWW-Authenticate", "Bearer")]
+  }
 
 requireAuthFor :: Text -> Maybe Text -> Handler Text
 requireAuthFor targetUid mAuth = do
@@ -480,7 +580,7 @@ requireWallet store uid wid = do
       | otherwise -> pure sw
 
 orServerError :: Int -> Either String a -> Handler a
-orServerError _   (Right v) = pure v
+orServerError _    (Right v)  = pure v
 orServerError code (Left msg) = throwError (errFor code msg)
 
 errFor :: Int -> String -> ServerError
