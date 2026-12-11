@@ -253,10 +253,40 @@ instance FromJSON NoteRequest where
 
 data PriceResponse = PriceResponse
   { prBrl :: !Double
+  , prUsd :: !Double
+  , prEur :: !Double
   } deriving (Show)
 
 instance ToJSON PriceResponse where
-  toJSON p = object [ "brl" .= prBrl p ]
+  toJSON p = object
+    [ "brl" .= prBrl p
+    , "usd" .= prUsd p
+    , "eur" .= prEur p
+    ]
+
+data PricePoint = PricePoint
+  { ppTimestamp :: !Double
+  , ppPrice     :: !Double
+  } deriving (Show)
+
+instance ToJSON PricePoint where
+  toJSON pt = object
+    [ "timestamp" .= ppTimestamp pt
+    , "price"     .= ppPrice pt
+    ]
+
+data PriceHistoryResponse = PriceHistoryResponse
+  { phrCurrency :: !Text
+  , phrDays     :: !Int
+  , phrPoints   :: ![PricePoint]
+  } deriving (Show)
+
+instance ToJSON PriceHistoryResponse where
+  toJSON h = object
+    [ "currency" .= phrCurrency h
+    , "days"     .= phrDays h
+    , "points"   .= phrPoints h
+    ]
 
 data ConsolidatedBalance = ConsolidatedBalance
   { cbTotalBtc           :: !Double

@@ -58,6 +58,7 @@ coreServer net = pingH :<|> infoH
           , "GET    /api/wallets"
           , "GET    /api/wallets/consolidated"
           , "GET    /api/wallets/price"
+          , "GET    /api/wallets/price-history"
           , "GET    /api/wallets/:id/balance"
           , "GET    /api/wallets/:id/transactions"
           , "POST   /api/wallets/:id/send"

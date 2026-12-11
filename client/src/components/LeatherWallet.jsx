@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { CopyIcon, CheckIcon } from './Icons'
 import { leatherFor, leatherStyle } from './leather'
+import { formatFiat } from '../utils/currency'
 
 function truncate(addr) {
   if (!addr || addr.length < 20) return addr
@@ -10,7 +11,8 @@ function truncate(addr) {
 export default function LeatherWallet({
   wallet,
   balance,
-  btcPrice,
+  fiatPrice,
+  fiatCurrency = 'BRL',
   hideBalances,
   displayCurrency,
   onOpen,
@@ -30,8 +32,8 @@ export default function LeatherWallet({
   const balData = balance?.data || null
   const balError = balance?.error || null
   const onChainAvailable = balData ? balData.onChainAvailable !== false : true
-  const brlValue = balData && onChainAvailable && btcPrice ? balData.onChainBtc * btcPrice : null
-  const showBrlPrimary = displayCurrency === 'BRL' && brlValue !== null
+  const fiatValue = balData && onChainAvailable && fiatPrice ? balData.onChainBtc * fiatPrice : null
+  const showFiatPrimary = displayCurrency !== 'BTC' && fiatValue !== null
   const leather = leatherFor(wallet.id)
 
   const handleKeyDown = (e) => {
@@ -70,10 +72,8 @@ export default function LeatherWallet({
           <span className="leather__balance-muted">Saldo indisponível</span>
         ) : hideBalances ? (
           <span>••••••</span>
-        ) : showBrlPrimary ? (
-          <span>
-            R$ {brlValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
+        ) : showFiatPrimary ? (
+          <span>{formatFiat(fiatValue, fiatCurrency)}</span>
         ) : (
           <>
             <span>{balData.onChainBtc.toFixed(8)}</span>
@@ -85,10 +85,10 @@ export default function LeatherWallet({
       <div className="leather__sub">
         {balData && onChainAvailable && !hideBalances ? (
           <span>
-            {showBrlPrimary
+            {showFiatPrimary
               ? `${balData.onChainBtc.toFixed(8)} BTC`
-              : brlValue !== null
-                ? `≈ R$ ${brlValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : fiatValue !== null
+                ? `≈ ${formatFiat(fiatValue, fiatCurrency)}`
                 : 'On-chain confirmado'}
             {balData.offChainBtc > 0 && ` · P2P ${balData.offChainBtc.toFixed(8)} BTC`}
           </span>

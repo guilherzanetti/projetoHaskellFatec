@@ -103,6 +103,11 @@ export async function getPrice() {
   return apiGet(`${BASE}/wallets/price`)
 }
 
+export async function getPriceHistory(currency = 'brl', days = 1) {
+  const params = new URLSearchParams({ currency: currency.toLowerCase(), days: String(days) })
+  return apiGet(`${BASE}/wallets/price-history?${params.toString()}`)
+}
+
 export async function listContacts() {
   return apiGet(`${BASE}/users/${userId()}/contacts`)
 }

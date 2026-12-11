@@ -2,12 +2,14 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWalletBalances } from '../hooks/useWalletBalances'
 import WalletStack from '../components/WalletStack'
+import BtcPriceChart from '../components/BtcPriceChart'
 import WalletDrawer from '../components/WalletDrawer'
 import CreateWalletModal from '../components/CreateWalletModal'
 import MnemonicModal from '../components/MnemonicModal'
 import ImportWalletModal from '../components/ImportWalletModal'
 import ImportWatchOnlyModal from '../components/ImportWatchOnlyModal'
 import { leatherFor, leatherStyle } from '../components/leather'
+import { FIAT_CURRENCIES, formatFiat, getUnitPrice } from '../utils/currency'
 import {
   listWallets,
   deleteWallet,
@@ -40,12 +42,19 @@ export default function WalletPage({ onNavigate }) {
   const [drawerState, setDrawerState] = useState(null) // { wallet, initialTab }
 
   const [consolidated, setConsolidated] = useState(null)
-  const [btcPrice, setBtcPrice] = useState(null)
+  const [prices, setPrices] = useState(null)
   const [activeTag, setActiveTag] = useState('ALL')
   const [selectedId, setSelectedId] = useState(null)
 
   const [hideBalances, setHideBalances] = useState(() => localStorage.getItem('hw_hide_balances') === '1')
-  const [displayCurrency, setDisplayCurrency] = useState(() => localStorage.getItem('hw_currency') || 'BRL')
+  const [fiatCurrency, setFiatCurrency] = useState(() => {
+    const saved = localStorage.getItem('hw_fiat_currency')
+    return FIAT_CURRENCIES.includes(saved) ? saved : 'BRL'
+  })
+  const [displayCurrency, setDisplayCurrency] = useState(() => {
+    const saved = localStorage.getItem('hw_currency')
+    return (saved === 'BTC' || FIAT_CURRENCIES.includes(saved)) ? saved : 'BRL'
+  })
 
   const { balances } = useWalletBalances(wallets)
 
@@ -60,11 +69,15 @@ export default function WalletPage({ onNavigate }) {
   const switchCurrency = (curr) => {
     setDisplayCurrency(curr)
     localStorage.setItem('hw_currency', curr)
+    if (FIAT_CURRENCIES.includes(curr)) {
+      setFiatCurrency(curr)
+      localStorage.setItem('hw_fiat_currency', curr)
+    }
   }
 
   const refreshSummary = useCallback(() => {
     getConsolidated().then(setConsolidated).catch(() => {})
-    getPrice().then(p => setBtcPrice(p.brl)).catch(() => {})
+    getPrice().then(setPrices).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -73,6 +86,8 @@ export default function WalletPage({ onNavigate }) {
       .catch(e => setListError(e.message))
       .finally(() => setLoadingList(false))
     refreshSummary()
+    const id = setInterval(refreshSummary, 60000)
+    return () => clearInterval(id)
   }, [refreshSummary])
 
   const handleCreatedOrImported = useCallback((data) => {
@@ -121,16 +136,18 @@ export default function WalletPage({ onNavigate }) {
   const displayName = user?.username || user?.email?.split('@')[0] || 'você'
   const allUnavailable = consolidated && consolidated.wallets > 0 && consolidated.unavailableWallets === consolidated.wallets
   const totalBtc = consolidated ? consolidated.totalBtc : 0
-  const totalBrl = consolidated && btcPrice && !allUnavailable ? totalBtc * btcPrice : null
-  const showBrlPrimary = displayCurrency === 'BRL' && totalBrl !== null
+  const unitPrice = getUnitPrice(prices, fiatCurrency)
+  const brlPrice = getUnitPrice(prices, 'BRL')
+  const totalFiat = consolidated && unitPrice && !allUnavailable ? totalBtc * unitPrice : null
+  const showFiatPrimary = displayCurrency !== 'BTC' && totalFiat !== null
 
   function formatRowBalance(walletId) {
     const b = balances[walletId]?.data
     if (!b) return '—'
     if (b.onChainAvailable === false) return 'Indisponível'
     if (hideBalances) return '••••••'
-    if (displayCurrency === 'BRL' && btcPrice) {
-      return `R$ ${(b.onChainBtc * btcPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    if (displayCurrency !== 'BTC' && unitPrice) {
+      return formatFiat(b.onChainBtc * unitPrice, fiatCurrency)
     }
     return `${b.onChainBtc.toFixed(8)} BTC`
   }
@@ -143,11 +160,11 @@ export default function WalletPage({ onNavigate }) {
           <p className="dashboard__subgreeting">Suas carteiras Bitcoin</p>
         </div>
 
-        {btcPrice && (
-          <div className="price-ticker" title="Cotação atual via CoinGecko">
+        {unitPrice && (
+          <div className="price-ticker" title="Cotação atual via CoinGecko (atualiza a cada 1 min)">
             <span className="price-ticker__label">1 BTC</span>
             <span className="price-ticker__value tabular">
-              R$ {btcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatFiat(unitPrice, fiatCurrency)}
             </span>
           </div>
         )}
@@ -165,20 +182,16 @@ export default function WalletPage({ onNavigate }) {
 
           <div className="summary__controls">
             <div className="currency-toggle" role="group" aria-label="Moeda principal">
-              <button
-                type="button"
-                className={`currency-toggle__btn ${displayCurrency === 'BRL' ? 'currency-toggle__btn--active' : ''}`}
-                onClick={() => switchCurrency('BRL')}
-              >
-                R$
-              </button>
-              <button
-                type="button"
-                className={`currency-toggle__btn ${displayCurrency === 'BTC' ? 'currency-toggle__btn--active' : ''}`}
-                onClick={() => switchCurrency('BTC')}
-              >
-                BTC
-              </button>
+              {['BRL', 'USD', 'EUR', 'BTC'].map(curr => (
+                <button
+                  key={curr}
+                  type="button"
+                  className={`currency-toggle__btn ${displayCurrency === curr ? 'currency-toggle__btn--active' : ''}`}
+                  onClick={() => switchCurrency(curr)}
+                >
+                  {curr}
+                </button>
+              ))}
             </div>
 
             <button
@@ -201,10 +214,8 @@ export default function WalletPage({ onNavigate }) {
               <span className="summary__warn">Saldo on-chain indisponível</span>
             ) : hideBalances ? (
               <span>••••••••</span>
-            ) : showBrlPrimary ? (
-              <span>
-                R$ {totalBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
+            ) : showFiatPrimary ? (
+              <span>{formatFiat(totalFiat, fiatCurrency)}</span>
             ) : (
               <>
                 <span>{totalBtc.toFixed(8)}</span>
@@ -216,10 +227,10 @@ export default function WalletPage({ onNavigate }) {
           <div className="summary__secondary">
             {consolidated && !allUnavailable && !hideBalances && (
               <span>
-                {showBrlPrimary
+                {showFiatPrimary
                   ? `${totalBtc.toFixed(8)} BTC confirmados`
-                  : totalBrl !== null
-                    ? `≈ R$ ${totalBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : totalFiat !== null
+                    ? `≈ ${formatFiat(totalFiat, fiatCurrency)}`
                     : 'Saldo confirmado na blockchain'}
               </span>
             )}
@@ -281,6 +292,13 @@ export default function WalletPage({ onNavigate }) {
           </button>
         </div>
       </section>
+
+      <BtcPriceChart
+        prices={prices}
+        fiatCurrency={fiatCurrency}
+        totalBtc={totalBtc}
+        hideBalances={hideBalances}
+      />
 
       {/* ── Leather Wallet Stack & List ───────────────────────── */}
       <section className="wallets-section">
@@ -366,7 +384,8 @@ export default function WalletPage({ onNavigate }) {
               onSelect={setSelectedId}
               onOpen={wallet => setDrawerState({ wallet, initialTab: 'overview' })}
               balances={balances}
-              btcPrice={btcPrice}
+              fiatPrice={unitPrice}
+              fiatCurrency={fiatCurrency}
               hideBalances={hideBalances}
               displayCurrency={displayCurrency}
             />
@@ -428,7 +447,7 @@ export default function WalletPage({ onNavigate }) {
         <WalletDrawer
           wallet={drawerState.wallet}
           initialTab={drawerState.initialTab}
-          btcPrice={btcPrice}
+          btcPrice={brlPrice}
           onClose={() => setDrawerState(null)}
           onDelete={handleDelete}
           onUpdate={w => {

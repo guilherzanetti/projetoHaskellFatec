@@ -7,7 +7,8 @@ export default function WalletStack({
   onSelect,
   onOpen,
   balances,
-  btcPrice,
+  fiatPrice,
+  fiatCurrency,
   hideBalances,
   displayCurrency,
 }) {
@@ -82,7 +83,8 @@ export default function WalletStack({
               <LeatherWallet
                 wallet={wallet}
                 balance={balances[wallet.id]}
-                btcPrice={btcPrice}
+                fiatPrice={fiatPrice}
+                fiatCurrency={fiatCurrency}
                 hideBalances={hideBalances}
                 displayCurrency={displayCurrency}
                 onOpen={isFront ? () => onOpen(wallet) : () => onSelect(wallet.id)}

@@ -6,6 +6,8 @@ module WalletService
   , fetchFeeEstimate
   , sendBitcoin
   , fetchPrice
+  , fetchPrices
+  , fetchPriceHistory
   , fetchConsolidatedBalance
   , blockstreamBaseUrl
   , isValidBitcoinAddress
@@ -151,17 +153,46 @@ sendBitcoin pythonBin network scriptPath pk senderAddr recipient amtBtc feeRate 
                 (_, Just e) -> pure (Left (T.unpack e))
                 _           -> pure . Left $ "Unexpected script output"
 
-fetchPrice :: IO (Either String Double)
-fetchPrice = do
-  body <- httpGet "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=brl"
+fetchPrices :: IO (Either String PriceResponse)
+fetchPrices = do
+  body <- httpGet "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=brl,usd,eur"
   case body of
     Left err    -> pure (Left err)
     Right body' ->
       case eitherDecode body' :: Either String (Map.Map T.Text (Map.Map T.Text Double)) of
         Left err -> pure . Left $ "Price parse error: " <> err
-        Right m  -> case Map.lookup "bitcoin" m >>= Map.lookup "brl" of
-          Nothing    -> pure . Left $ "Price not found"
-          Just price -> pure (Right price)
+        Right m  ->
+          case Map.lookup "bitcoin" m of
+            Nothing -> pure . Left $ "Price not found"
+            Just cm ->
+              case (Map.lookup "brl" cm, Map.lookup "usd" cm, Map.lookup "eur" cm) of
+                (Just brl, Just usd, Just eur) -> pure . Right $ PriceResponse brl usd eur
+                _ -> pure . Left $ "Currency price missing"
+
+fetchPrice :: IO (Either String Double)
+fetchPrice = fmap prBrl <$> fetchPrices
+
+fetchPriceHistory :: Text -> Int -> IO (Either String PriceHistoryResponse)
+fetchPriceHistory rawCurr rawDays = do
+  let curr = case T.toLower (T.strip rawCurr) of
+               "usd" -> "usd"
+               "eur" -> "eur"
+               _     -> "brl"
+      days = if rawDays `elem` [1, 7, 30] then rawDays else 1
+      url  = "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency="
+          <> T.unpack curr <> "&days=" <> show days
+  body <- httpGet url
+  case body of
+    Left err    -> pure (Left err)
+    Right body' ->
+      case eitherDecode body' :: Either String (Map.Map T.Text [[Double]]) of
+        Left err -> pure . Left $ "History parse error: " <> err
+        Right m  ->
+          case Map.lookup "prices" m of
+            Nothing -> pure . Left $ "History prices missing"
+            Just rows ->
+              let pts = [ PricePoint ts price | [ts, price] <- rows ]
+              in  pure . Right $ PriceHistoryResponse curr days pts
 
 fetchConsolidatedBalance :: (Text -> IO (Either String BalanceResponse)) -> [Text] -> IO (Either String ConsolidatedBalance)
 fetchConsolidatedBalance getBal addresses = do

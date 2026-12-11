@@ -50,6 +50,7 @@ type WalletRoutes =
   :<|> Get '[JSON] [Wallet]
   :<|> "consolidated" :> Get '[JSON] ConsolidatedBalance
   :<|> "price" :> Get '[JSON] PriceResponse
+  :<|> "price-history" :> QueryParam "currency" Text :> QueryParam "days" Int :> Get '[JSON] PriceHistoryResponse
   :<|> Capture "id" Text :> "balance" :> Get '[JSON] CombinedBalance
   :<|> Capture "id" Text :> "transactions" :> Get '[JSON] Value
   :<|> Capture "id" Text :> "send" :> ReqBody '[JSON] SendRequest :> Post '[JSON] SendResponse
@@ -122,6 +123,7 @@ walletRoutes store cfg mAuth =
   :<|> listHandler         store mAuth
   :<|> consolidatedHandler store cfg mAuth
   :<|> priceHandler
+  :<|> priceHistoryHandler
   :<|> balanceHandler      store cfg mAuth
   :<|> txHandler           store cfg mAuth
   :<|> sendHandler         store cfg mAuth
@@ -266,9 +268,18 @@ consolidatedHandler store cfg mAuth = do
 
 priceHandler :: Handler PriceResponse
 priceHandler = do
-  result <- liftIO fetchPrice
+  result <- liftIO fetchPrices
   case result of
-    Right p  -> pure $ PriceResponse p
+    Right p  -> pure p
+    Left err -> throwError $ errFor 502 err
+
+priceHistoryHandler :: Maybe Text -> Maybe Int -> Handler PriceHistoryResponse
+priceHistoryHandler mCurr mDays = do
+  let curr = maybe "brl" id mCurr
+      days = maybe 1 id mDays
+  result <- liftIO $ fetchPriceHistory curr days
+  case result of
+    Right h  -> pure h
     Left err -> throwError $ errFor 502 err
 
 balanceHandler :: AppStore -> Config -> Maybe Text -> Text -> Handler CombinedBalance
