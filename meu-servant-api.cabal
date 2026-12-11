@@ -23,6 +23,7 @@ executable meu-servant-api
         WalletService
         Handlers
         DatabaseStore
+        SecurityMiddleware
     hs-source-dirs:   app
     build-depends:
         base          >=4.16 && <5,
@@ -36,6 +37,7 @@ executable meu-servant-api
         http-media,
         file-embed,
         wai,
+        http-types,
         uuid,
         http-conduit,
         time,
@@ -64,6 +66,7 @@ test-suite meu-servant-api-test
         CryptoSpec
         P2PSpec
         HandlerSpec
+        SecuritySpec
         Crypto
         UserTypes
         WalletTypes
@@ -71,6 +74,7 @@ test-suite meu-servant-api-test
         LocalStore
         WalletService
         Handlers
+        SecurityMiddleware
     hs-source-dirs:   test, app
     build-depends:
         base          >=4.16 && <5,

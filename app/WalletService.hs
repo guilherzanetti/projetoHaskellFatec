@@ -30,6 +30,26 @@ blockstreamBaseUrl net
   | T.toLower (T.strip net) == "testnet" = "https://blockstream.info/testnet/api"
   | otherwise                            = "https://blockstream.info/api"
 
+mempoolBaseUrl :: Text -> String
+mempoolBaseUrl net
+  | T.toLower (T.strip net) == "testnet" = "https://mempool.space/testnet/api"
+  | otherwise                            = "https://mempool.space/api"
+
+esploraUrls :: Text -> String -> [String]
+esploraUrls net suffix =
+  [ blockstreamBaseUrl net <> suffix
+  , mempoolBaseUrl net <> suffix
+  ]
+
+httpGetFallback :: [String] -> IO (Either String LBS.ByteString)
+httpGetFallback []     = pure (Left "Nenhum provedor blockchain disponivel")
+httpGetFallback [u]    = httpGet u
+httpGetFallback (u:us) = do
+  res <- httpGet u
+  case res of
+    Right ok -> pure (Right ok)
+    Left _   -> httpGetFallback us
+
 isValidBitcoinAddress :: Text -> Text -> Bool
 isValidBitcoinAddress net rawAddr =
   let addr = T.strip rawAddr
@@ -59,7 +79,7 @@ importWallet pythonBin network scriptPath mnemonic =
 
 fetchBalance :: Text -> Text -> IO (Either String BalanceResponse)
 fetchBalance network address = do
-  body <- httpGet $ blockstreamBaseUrl network <> "/address/" <> T.unpack address
+  body <- httpGetFallback $ esploraUrls network ("/address/" <> T.unpack address)
   case body of
     Left  err   -> pure (Left err)
     Right body' ->
@@ -73,7 +93,7 @@ fetchBalance network address = do
 
 fetchTransactions :: Text -> Text -> IO (Either String Value)
 fetchTransactions network address = do
-  body <- httpGet $ blockstreamBaseUrl network <> "/address/" <> T.unpack address <> "/txs"
+  body <- httpGetFallback $ esploraUrls network ("/address/" <> T.unpack address <> "/txs")
   case body of
     Left  err   -> pure (Left err)
     Right body' ->
@@ -83,7 +103,7 @@ fetchTransactions network address = do
 
 fetchFeeEstimate :: Text -> IO (Either String FeeEstimate)
 fetchFeeEstimate network = do
-  body <- httpGet $ blockstreamBaseUrl network <> "/fee-estimates"
+  body <- httpGetFallback $ esploraUrls network "/fee-estimates"
   case body of
     Left  err   -> pure (Left err)
     Right body' ->

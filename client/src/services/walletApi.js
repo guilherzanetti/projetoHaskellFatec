@@ -1,25 +1,13 @@
 const BASE = '/api'
 
-function authHeaders() {
-  const saved = localStorage.getItem('auth')
-  if (!saved) return {}
-  try {
-    const { token } = JSON.parse(saved)
-    return { Authorization: `Bearer ${token}` }
-  } catch {
-    return {}
-  }
+let currentUserId = ''
+
+export function setCurrentUserId(id) {
+  currentUserId = id || ''
 }
 
 function userId() {
-  const saved = localStorage.getItem('auth')
-  if (!saved) return ''
-  try {
-    const { user } = JSON.parse(saved)
-    return user.id
-  } catch {
-    return ''
-  }
+  return currentUserId
 }
 
 async function handleResponseError(res, fallbackMsg) {
@@ -34,12 +22,26 @@ export async function getServerInfo() {
   return apiGet(`${BASE}/info`)
 }
 
+export async function getCurrentUser() {
+  const res = await fetch(`${BASE}/auth/me`, { credentials: 'include' })
+  if (res.status === 401) return null
+  if (!res.ok) return null
+  return res.json()
+}
+
 export async function register(email, username, password) {
   return apiPost(`${BASE}/auth/register`, { email, username, password })
 }
 
 export async function login(email, password, otpCode) {
   return apiPost(`${BASE}/auth/login`, { email, password, otpCode })
+}
+
+export async function logout() {
+  await fetch(`${BASE}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+  }).catch(() => {})
 }
 
 export async function createWallet(label, password, tags = []) {
@@ -61,7 +63,7 @@ export async function listWallets() {
 export async function deleteWallet(id) {
   const res = await fetch(`${BASE}/wallets/${id}`, {
     method: 'DELETE',
-    headers: { ...authHeaders() },
+    credentials: 'include',
   })
   if (!res.ok) await handleResponseError(res, 'Erro ao excluir carteira')
 }
@@ -85,7 +87,8 @@ export async function sendBitcoin(id, { recipient, amountBtc, feeRateSatVbyte, p
 export async function updateWalletTags(id, tags) {
   const res = await fetch(`${BASE}/wallets/${id}/tags`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tags }),
   })
   if (!res.ok) await handleResponseError(res, 'Erro ao atualizar tags')
@@ -111,7 +114,7 @@ export async function createContact(name, address) {
 export async function deleteContact(id) {
   const res = await fetch(`${BASE}/users/${userId()}/contacts/${id}`, {
     method: 'DELETE',
-    headers: { ...authHeaders() },
+    credentials: 'include',
   })
   if (!res.ok) await handleResponseError(res, 'Erro ao excluir contato')
 }
@@ -128,7 +131,7 @@ export async function createNote(txId, content) {
 export async function deleteNote(id) {
   const res = await fetch(`${BASE}/users/${userId()}/notes/${id}`, {
     method: 'DELETE',
-    headers: { ...authHeaders() },
+    credentials: 'include',
   })
   if (!res.ok) await handleResponseError(res, 'Erro ao excluir nota')
 }
@@ -136,7 +139,7 @@ export async function deleteNote(id) {
 export async function setupTotp() {
   const res = await fetch(`${BASE}/users/${userId()}/totp/setup`, {
     method: 'POST',
-    headers: { ...authHeaders() },
+    credentials: 'include',
   })
   if (!res.ok) await handleResponseError(res, 'Erro ao configurar 2FA')
   return res.json()
@@ -163,7 +166,7 @@ export async function listTransfers() {
 }
 
 async function apiGet(url) {
-  const res = await fetch(url, { headers: { ...authHeaders() } })
+  const res = await fetch(url, { credentials: 'include' })
   if (!res.ok) await handleResponseError(res)
   return res.json()
 }
@@ -171,7 +174,8 @@ async function apiGet(url) {
 async function apiPost(url, body) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   if (!res.ok) await handleResponseError(res)

@@ -15,6 +15,12 @@ import Data.Proxy (Proxy(..))
 import qualified Data.Text as T
 import Text.Read (readMaybe)
 import Crypto (loadJWTSecret)
+import SecurityMiddleware
+  ( newRateLimiter
+  , securityHeadersMiddleware
+  , rateLimitMiddleware
+  , cookieAuthMiddleware
+  )
 
 data PingResponse = PingResponse { message :: String, status :: String }
   deriving (Show, Generic, ToJSON)
@@ -43,6 +49,8 @@ coreServer net = pingH :<|> infoH
       , endpoints =
           [ "POST   /api/auth/register"
           , "POST   /api/auth/login"
+          , "POST   /api/auth/logout"
+          , "GET    /api/auth/me"
           , "POST   /api/wallets"
           , "POST   /api/wallets/import"
           , "POST   /api/wallets/import-watch"
@@ -112,6 +120,7 @@ main = do
       dbPath <- maybe "local_data.db" id <$> lookupEnv "SQLITE_PATH"
       LocalStore.newLocalStore dbPath
 
+  limiter <- newRateLimiter
   let cfg = Config
         { cfgGenerateScript = "scripts/generate_wallet.py"
         , cfgImportScript   = "scripts/import_wallet.py"
@@ -122,7 +131,10 @@ main = do
       apiApp     = serve (Proxy :: Proxy FullAPI)
                      (coreServer (T.unpack net) :<|> walletServer store cfg)
       staticApp_ = staticApp (defaultWebAppSettings staticDir)
-      app        = combinedApp apiApp staticApp_
+      app        = securityHeadersMiddleware
+                 . rateLimitMiddleware limiter
+                 . cookieAuthMiddleware
+                 $ combinedApp apiApp staticApp_
 
   putStrLn "=================================================="
   putStrLn "  Haskell Bitcoin Wallet API  v3.1"

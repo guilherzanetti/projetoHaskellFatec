@@ -14,8 +14,10 @@ import Data.UUID.V4 (nextRandom)
 import qualified Data.UUID as UUID
 import Control.Monad (when, unless, forM_)
 import Control.Monad.IO.Class (liftIO)
+import System.Environment (lookupEnv)
 
 import Crypto
+import SecurityMiddleware (buildSessionCookie, clearSessionCookie)
 import WalletTypes
 import WalletStore (AppStore(..))
 import WalletService
@@ -27,9 +29,13 @@ type AppAPI =
        "api" :> "auth" :> AuthAPI
   :<|> "api" :> ProtectedAPI
 
+type SetCookieHeader = Header "Set-Cookie" Text
+
 type AuthAPI =
-       "register" :> ReqBody '[JSON] RegisterRequest :> Post '[JSON] AuthResponse
-  :<|> "login"    :> ReqBody '[JSON] LoginRequest    :> Post '[JSON] AuthResponse
+       "register" :> ReqBody '[JSON] RegisterRequest :> Post '[JSON] (Headers '[SetCookieHeader] AuthResponse)
+  :<|> "login"    :> ReqBody '[JSON] LoginRequest    :> Post '[JSON] (Headers '[SetCookieHeader] AuthResponse)
+  :<|> "logout"   :> Post '[JSON] (Headers '[SetCookieHeader] Value)
+  :<|> "me"       :> AuthHeader :> Get '[JSON] User
 
 type ProtectedAPI =
        "wallets" :> AuthHeader :> WalletRoutes
@@ -88,7 +94,21 @@ walletServer :: AppStore -> Config -> Server AppAPI
 walletServer store cfg = authServer store :<|> protectedServer store cfg
 
 authServer :: AppStore -> Server AuthAPI
-authServer store = registerHandler store :<|> loginHandler store
+authServer store =
+       registerHandler store
+  :<|> loginHandler store
+  :<|> logoutHandler
+  :<|> meHandler store
+
+isCookieSecure :: IO Bool
+isCookieSecure = do
+  mRender <- lookupEnv "RENDER"
+  mSec    <- lookupEnv "COOKIE_SECURE"
+  pure $ case (mRender, mSec) of
+    (Just v, _) | not (null v) -> True
+    (_, Just "true")           -> True
+    (_, Just "1")              -> True
+    _                          -> False
 
 protectedServer :: AppStore -> Config -> Server ProtectedAPI
 protectedServer store cfg = walletRoutes store cfg :<|> transferRoutes store :<|> userRoutes store
@@ -122,7 +142,7 @@ userRoutes store uid mAuth =
   :<|> changePasswordHandler store uid mAuth
   :<|> changeUsernameHandler store uid mAuth
 
-registerHandler :: AppStore -> RegisterRequest -> Handler AuthResponse
+registerHandler :: AppStore -> RegisterRequest -> Handler (Headers '[SetCookieHeader] AuthResponse)
 registerHandler store req = do
   let email = T.toLower (T.strip (rrEmail req))
       mUsername = T.strip <$> rrUsername req
@@ -146,9 +166,10 @@ registerHandler store req = do
           user = User uid email cleanUsername ph Nothing False
       liftIO $ storeRegisterUser store user
       token <- liftIO $ createJWT uid
-      pure $ AuthResponse token user
+      sec <- liftIO isCookieSecure
+      pure $ addHeader (buildSessionCookie sec token) (AuthResponse token user)
 
-loginHandler :: AppStore -> LoginRequest -> Handler AuthResponse
+loginHandler :: AppStore -> LoginRequest -> Handler (Headers '[SetCookieHeader] AuthResponse)
 loginHandler store req = do
   let email = T.toLower (T.strip (lrEmail req))
   mUser <- liftIO $ storeFindUserByEmail store email
@@ -168,7 +189,18 @@ loginHandler store req = do
   where
     issueToken user = do
       token <- liftIO $ createJWT (uId user)
-      pure $ AuthResponse token user
+      sec <- liftIO isCookieSecure
+      pure $ addHeader (buildSessionCookie sec token) (AuthResponse token user)
+
+logoutHandler :: Handler (Headers '[SetCookieHeader] Value)
+logoutHandler = do
+  sec <- liftIO isCookieSecure
+  pure $ addHeader (clearSessionCookie sec) (object ["ok" .= True])
+
+meHandler :: AppStore -> Maybe Text -> Handler User
+meHandler store mAuth = do
+  uid <- requireAuth mAuth
+  liftIO (storeFindUserById store uid) >>= maybe (throwError $ sessionError "Usuario nao encontrado") pure
 
 createHandler :: AppStore -> Config -> Maybe Text -> CreateWalletRequest -> Handler CreateWalletResponse
 createHandler store cfg mAuth req = do

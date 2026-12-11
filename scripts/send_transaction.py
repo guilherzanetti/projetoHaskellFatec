@@ -25,6 +25,7 @@ from ecdsa import SECP256k1, SigningKey
 from ecdsa.util import sigencode_der_canonize
 
 DUST_LIMIT = 546
+MAX_FEE_RATE = 500
 BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
 
@@ -192,33 +193,45 @@ def recipient_to_script_pubkey(address: str, network: str) -> bytes:
 
 # ── Network helpers ───────────────────────────────────────────────────────────
 
-def blockstream_api(network: str) -> str:
+def esplora_apis(network: str) -> List[str]:
     if network == "testnet":
-        return "https://blockstream.info/testnet/api"
-    return "https://blockstream.info/api"
+        return [
+            "https://blockstream.info/testnet/api",
+            "https://mempool.space/testnet/api",
+        ]
+    return [
+        "https://blockstream.info/api",
+        "https://mempool.space/api",
+    ]
 
 
 def fetch_utxos(address: str, network: str) -> list:
-    url = f"{blockstream_api(network)}/address/{address}/utxo"
-    try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Blockstream UTXO fetch failed ({e.code}): {e.read().decode()}") from e
+    last_err = None
+    for base in esplora_apis(network):
+        url = f"{base}/address/{address}/utxo"
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                return json.loads(r.read())
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+            last_err = e
+    raise RuntimeError(f"UTXO fetch failed on all providers: {last_err}") from last_err
 
 
 def broadcast_tx(raw_hex: str, network: str) -> str:
-    url = f"{blockstream_api(network)}/tx"
     data = raw_hex.encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, method="POST",
-        headers={"Content-Type": "text/plain"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return r.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Broadcast failed ({e.code}): {e.read().decode()}") from e
+    last_err = None
+    for base in esplora_apis(network):
+        url = f"{base}/tx"
+        req = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={"Content-Type": "text/plain"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read().decode("utf-8").strip()
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+            last_err = e
+    raise RuntimeError(f"Broadcast failed on all providers: {last_err}") from last_err
 
 
 # ── Transaction builder ───────────────────────────────────────────────────────
@@ -354,10 +367,10 @@ def main() -> None:
 
     try:
         amount_sats = int(round(amount_btc * 1e8))
-        if amount_sats <= 0:
-            raise ValueError("O valor deve ser positivo")
-        if fee_rate <= 0:
-            raise ValueError("A taxa deve ser positiva")
+        if amount_sats < DUST_LIMIT:
+            raise ValueError(f"O valor mínimo de envio é {DUST_LIMIT} sats (limite de poeira)")
+        if fee_rate <= 0 or fee_rate > MAX_FEE_RATE:
+            raise ValueError(f"A taxa deve estar entre 1 e {MAX_FEE_RATE} sat/vB")
 
         utxos = override_utxos if override_utxos is not None else fetch_utxos(sender_address, network)
         if not utxos:
