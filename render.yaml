@@ -1,0 +1,29 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Deploy: Render Dashboard -> New -> Blueprint -> select this repository.
+
+databases:
+  - name: haskell-wallet-db
+    plan: free
+    databaseName: haskell_wallet
+    user: haskell_wallet
+
+services:
+  - type: web
+    name: haskell-wallet
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/ping
+    autoDeploy: true
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: BITCOIN_NETWORK
+        value: testnet
+      - key: STORAGE_MODE
+        value: database
+      - key: DATABASE_URL
+        fromDatabase:
+          name: haskell-wallet-db
+          property: connectionString

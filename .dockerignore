@@ -1,0 +1,15 @@
+.git
+.agents
+.venv
+.ruff_cache
+.env
+dist-newstyle
+dist
+client/node_modules
+client/dist
+docs
+test
+*.db
+*.hi
+*.o
+wallets.json

@@ -52,6 +52,16 @@ O proxy do Vite encaminha `/api` automaticamente para `http://localhost:10000` (
 .venv/bin/python -m unittest test/test_scripts.py
 ```
 
+## Deploy no Render (Blueprint)
+
+O arquivo `render.yaml` cria o Web Service (Docker) e um PostgreSQL gerenciado:
+
+1. Render Dashboard → **New** → **Blueprint** → selecione este repositório.
+2. Confirme os recursos `haskell-wallet` (web) e `haskell-wallet-db` (Postgres).
+3. `JWT_SECRET` é gerado automaticamente; `DATABASE_URL` vem do banco.
+
+> O PostgreSQL free do Render expira após 30 dias.
+
 ## Deploy com Docker
 
 ```bash
