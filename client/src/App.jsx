@@ -50,10 +50,10 @@ function AppContent() {
       <header className="nav" aria-label="Barra superior">
         <div className="nav__inner">
           <button className="nav__brand" type="button" onClick={() => setActiveTab('wallets')}>
-            <span className="nav__logo-badge">₿</span>
-            <span className="nav__name">HaskellWallet</span>
+            <span className="nav__logo-badge" aria-hidden="true">₿</span>
+            <span className="nav__name serif">HaskellWallet</span>
             {network === 'testnet' && (
-              <span className="badge-pill badge-pill--warning">TESTNET</span>
+              <span className="badge-pill badge-pill--stamp">TESTNET</span>
             )}
           </button>
 

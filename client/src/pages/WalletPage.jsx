@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useAuth } from '../contexts/AuthContext'
-import WalletCard from '../components/WalletCard'
+import { useWalletBalances } from '../hooks/useWalletBalances'
+import WalletStack from '../components/WalletStack'
 import WalletDrawer from '../components/WalletDrawer'
 import CreateWalletModal from '../components/CreateWalletModal'
 import MnemonicModal from '../components/MnemonicModal'
 import ImportWalletModal from '../components/ImportWalletModal'
 import ImportWatchOnlyModal from '../components/ImportWatchOnlyModal'
+import { leatherFor, leatherStyle } from '../components/leather'
 import {
   listWallets,
   deleteWallet,
@@ -22,6 +24,11 @@ import {
   DownloadIcon,
 } from '../components/Icons'
 
+function truncAddr(addr) {
+  if (!addr || addr.length < 18) return addr
+  return `${addr.slice(0, 7)}...${addr.slice(-5)}`
+}
+
 export default function WalletPage({ onNavigate }) {
   const { user } = useAuth()
   const [wallets, setWallets] = useState([])
@@ -35,9 +42,12 @@ export default function WalletPage({ onNavigate }) {
   const [consolidated, setConsolidated] = useState(null)
   const [btcPrice, setBtcPrice] = useState(null)
   const [activeTag, setActiveTag] = useState('ALL')
+  const [selectedId, setSelectedId] = useState(null)
 
   const [hideBalances, setHideBalances] = useState(() => localStorage.getItem('hw_hide_balances') === '1')
   const [displayCurrency, setDisplayCurrency] = useState(() => localStorage.getItem('hw_currency') || 'BRL')
+
+  const { balances } = useWalletBalances(wallets)
 
   const toggleHideBalances = () => {
     setHideBalances(prev => {
@@ -67,6 +77,7 @@ export default function WalletPage({ onNavigate }) {
 
   const handleCreatedOrImported = useCallback((data) => {
     setWallets(prev => [data.wallet, ...prev])
+    setSelectedId(data.wallet.id)
     setMnemonicData({ mnemonic: data.mnemonic, walletLabel: data.wallet.label })
     setModal(null)
     refreshSummary()
@@ -74,6 +85,7 @@ export default function WalletPage({ onNavigate }) {
 
   const handleWatchImported = useCallback((wallet) => {
     setWallets(prev => [wallet, ...prev])
+    setSelectedId(wallet.id)
     setModal(null)
     refreshSummary()
   }, [refreshSummary])
@@ -96,8 +108,15 @@ export default function WalletPage({ onNavigate }) {
     return wallets.filter(w => (w.tags || []).includes(activeTag))
   }, [wallets, activeTag])
 
-  const firstWallet = wallets[0] || null
-  const firstSpendableWallet = wallets.find(w => !w.watchOnly) || null
+  const selectedWallet = useMemo(
+    () => filteredWallets.find(w => w.id === selectedId) || filteredWallets[0] || null,
+    [filteredWallets, selectedId]
+  )
+
+  const receiveWallet = selectedWallet || wallets[0] || null
+  const spendableWallet = (selectedWallet && !selectedWallet.watchOnly)
+    ? selectedWallet
+    : (wallets.find(w => !w.watchOnly) || null)
 
   const displayName = user?.username || user?.email?.split('@')[0] || 'você'
   const allUnavailable = consolidated && consolidated.wallets > 0 && consolidated.unavailableWallets === consolidated.wallets
@@ -105,18 +124,28 @@ export default function WalletPage({ onNavigate }) {
   const totalBrl = consolidated && btcPrice && !allUnavailable ? totalBtc * btcPrice : null
   const showBrlPrimary = displayCurrency === 'BRL' && totalBrl !== null
 
+  function formatRowBalance(walletId) {
+    const b = balances[walletId]?.data
+    if (!b) return '—'
+    if (b.onChainAvailable === false) return 'Indisponível'
+    if (hideBalances) return '••••••'
+    if (displayCurrency === 'BRL' && btcPrice) {
+      return `R$ ${(b.onChainBtc * btcPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    }
+    return `${b.onChainBtc.toFixed(8)} BTC`
+  }
+
   return (
     <div className="dashboard">
       <div className="dashboard__greeting-row">
         <div>
-          <h1 className="dashboard__greeting">Olá, {displayName}</h1>
-          <p className="dashboard__subgreeting">Resumo das suas carteiras Bitcoin</p>
+          <h1 className="dashboard__greeting serif">Olá, {displayName}</h1>
+          <p className="dashboard__subgreeting">Suas carteiras Bitcoin</p>
         </div>
 
         {btcPrice && (
           <div className="price-ticker" title="Cotação atual via CoinGecko">
-            <span className="price-ticker__dot" />
-            <span>1 BTC</span>
+            <span className="price-ticker__label">1 BTC</span>
             <span className="price-ticker__value tabular">
               R$ {btcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
@@ -124,19 +153,17 @@ export default function WalletPage({ onNavigate }) {
         )}
       </div>
 
-      {/* ── Banking Hero Card ─────────────────────────────── */}
-      <section className="bank-hero" aria-label="Saldo consolidado e ações rápidas">
-        <div className="bank-hero__top">
-          <div className="bank-hero__label-group">
-            <span className="bank-hero__label">Saldo total em conta</span>
-            {consolidated && (
-              <span className="badge-pill">
-                {consolidated.wallets} {consolidated.wallets === 1 ? 'carteira' : 'carteiras'}
-              </span>
-            )}
+      {/* ── Typographic Balance Summary (no card) ───────────── */}
+      <section className="summary" aria-label="Saldo consolidado e ações rápidas">
+        <div className="summary__top">
+          <div className="summary__label-group">
+            <span className="summary__label">
+              Saldo total
+              {consolidated && ` · ${consolidated.wallets} ${consolidated.wallets === 1 ? 'carteira' : 'carteiras'}`}
+            </span>
           </div>
 
-          <div className="bank-hero__controls">
+          <div className="summary__controls">
             <div className="currency-toggle" role="group" aria-label="Moeda principal">
               <button
                 type="button"
@@ -166,16 +193,12 @@ export default function WalletPage({ onNavigate }) {
           </div>
         </div>
 
-        <div className="bank-hero__balance-block">
-          <div className="bank-hero__primary">
+        <div className="summary__balance-block">
+          <div className="summary__primary serif">
             {!consolidated ? (
-              <span style={{ color: 'var(--text-tertiary)', fontWeight: 400, fontSize: '1.35rem' }}>
-                Carregando saldo...
-              </span>
+              <span className="summary__loading">Carregando saldo...</span>
             ) : allUnavailable ? (
-              <span style={{ color: 'var(--warning)', fontSize: '1.25rem', fontWeight: 500 }}>
-                Saldo on-chain indisponível
-              </span>
+              <span className="summary__warn">Saldo on-chain indisponível</span>
             ) : hideBalances ? (
               <span>••••••••</span>
             ) : showBrlPrimary ? (
@@ -185,12 +208,12 @@ export default function WalletPage({ onNavigate }) {
             ) : (
               <>
                 <span>{totalBtc.toFixed(8)}</span>
-                <span className="bank-hero__unit">BTC</span>
+                <span className="summary__unit">BTC</span>
               </>
             )}
           </div>
 
-          <div className="bank-hero__secondary">
+          <div className="summary__secondary">
             {consolidated && !allUnavailable && !hideBalances && (
               <span>
                 {showBrlPrimary
@@ -208,17 +231,16 @@ export default function WalletPage({ onNavigate }) {
           </div>
         </div>
 
-        {/* Iconic Banking Quick Actions */}
         <div className="quick-actions">
           <button
             type="button"
             className="quick-action quick-action--primary"
-            disabled={!firstSpendableWallet}
-            onClick={() => firstSpendableWallet && setDrawerState({ wallet: firstSpendableWallet, initialTab: 'send' })}
-            title={firstSpendableWallet ? `Enviar de ${firstSpendableWallet.label}` : 'Crie ou importe uma carteira primeiro'}
+            disabled={!spendableWallet}
+            onClick={() => spendableWallet && setDrawerState({ wallet: spendableWallet, initialTab: 'send' })}
+            title={spendableWallet ? `Enviar de ${spendableWallet.label}` : 'Crie ou importe uma carteira primeiro'}
           >
             <span className="quick-action__circle">
-              <ArrowUpRightIcon size={21} />
+              <ArrowUpRightIcon size={20} />
             </span>
             <span className="quick-action__label">Enviar</span>
           </button>
@@ -226,12 +248,12 @@ export default function WalletPage({ onNavigate }) {
           <button
             type="button"
             className="quick-action"
-            disabled={!firstWallet}
-            onClick={() => firstWallet && setDrawerState({ wallet: firstWallet, initialTab: 'overview' })}
-            title={firstWallet ? `Receber em ${firstWallet.label}` : 'Crie ou importe uma carteira primeiro'}
+            disabled={!receiveWallet}
+            onClick={() => receiveWallet && setDrawerState({ wallet: receiveWallet, initialTab: 'overview' })}
+            title={receiveWallet ? `Receber em ${receiveWallet.label}` : 'Crie ou importe uma carteira primeiro'}
           >
             <span className="quick-action__circle">
-              <ArrowDownLeftIcon size={21} />
+              <ArrowDownLeftIcon size={20} />
             </span>
             <span className="quick-action__label">Receber</span>
           </button>
@@ -242,7 +264,7 @@ export default function WalletPage({ onNavigate }) {
             onClick={() => onNavigate?.('transfer')}
           >
             <span className="quick-action__circle">
-              <TransferIcon size={20} />
+              <TransferIcon size={19} />
             </span>
             <span className="quick-action__label">P2P</span>
           </button>
@@ -253,18 +275,18 @@ export default function WalletPage({ onNavigate }) {
             onClick={() => setModal('create')}
           >
             <span className="quick-action__circle">
-              <PlusIcon size={21} />
+              <PlusIcon size={20} />
             </span>
             <span className="quick-action__label">Nova</span>
           </button>
         </div>
       </section>
 
-      {/* ── Wallets Section ───────────────────────────────── */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {/* ── Leather Wallet Stack & List ───────────────────────── */}
+      <section className="wallets-section">
         <div className="section-header">
           <div className="section-header__title-wrap">
-            <h2 className="section-header__title">Minhas Carteiras</h2>
+            <h2 className="section-header__title serif">Minhas carteiras</h2>
             {wallets.length > 0 && <span className="badge-pill">{wallets.length}</span>}
           </div>
 
@@ -303,20 +325,26 @@ export default function WalletPage({ onNavigate }) {
         )}
 
         {loadingList ? (
-          <div className="wallet-grid">
-            <div className="glass-panel skeleton-card" />
-            <div className="glass-panel skeleton-card" />
+          <div className="wallets-loading">
+            <div className="leather-skeleton" />
+            <div className="wallet-rows">
+              <div className="wallet-row-skeleton" />
+              <div className="wallet-row-skeleton" />
+              <div className="wallet-row-skeleton" />
+            </div>
           </div>
         ) : listError ? (
           <div className="auth-error">Erro ao carregar carteiras: {listError}</div>
         ) : wallets.length === 0 ? (
-          <div className="wallet-list__empty glass-panel">
-            <div className="wallet-list__empty-icon">₿</div>
-            <h3>Comece sua primeira carteira</h3>
-            <p className="wallet-list__empty-hint">
+          <div className="wallet-empty">
+            <div className="wallet-empty__outline">
+              <span className="wallet-empty__mark serif" aria-hidden="true">₿</span>
+            </div>
+            <h3 className="serif">Comece sua primeira carteira</h3>
+            <p className="wallet-empty__hint">
               Crie uma carteira protegida por senha ou importe sua seed phrase de 12 ou 24 palavras.
             </p>
-            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center', marginTop: '0.5rem' }}>
+            <div className="wallet-empty__actions">
               <button type="button" className="btn-primary btn-accent" onClick={() => setModal('create')}>
                 <PlusIcon size={16} />
                 <span>Criar Carteira</span>
@@ -326,19 +354,57 @@ export default function WalletPage({ onNavigate }) {
               </button>
             </div>
           </div>
-        ) : (
-          <div className="wallet-grid">
-            {filteredWallets.map(wallet => (
-              <WalletCard
-                key={wallet.id}
-                wallet={wallet}
-                btcPrice={btcPrice}
-                hideBalances={hideBalances}
-                displayCurrency={displayCurrency}
-                onOpen={() => setDrawerState({ wallet, initialTab: 'overview' })}
-              />
-            ))}
+        ) : filteredWallets.length === 0 ? (
+          <div className="panel-card glass-panel history__empty">
+            Nenhuma carteira com a tag selecionada.
           </div>
+        ) : (
+          <>
+            <WalletStack
+              wallets={filteredWallets}
+              selectedId={selectedWallet?.id}
+              onSelect={setSelectedId}
+              onOpen={wallet => setDrawerState({ wallet, initialTab: 'overview' })}
+              balances={balances}
+              btcPrice={btcPrice}
+              hideBalances={hideBalances}
+              displayCurrency={displayCurrency}
+            />
+
+            <div className="wallet-rows" role="list" aria-label="Lista de carteiras">
+              {filteredWallets.map(wallet => {
+                const isSelected = selectedWallet?.id === wallet.id
+                return (
+                  <button
+                    key={wallet.id}
+                    type="button"
+                    role="listitem"
+                    className={`wallet-row ${isSelected ? 'wallet-row--selected' : ''}`}
+                    onClick={() => {
+                      setSelectedId(wallet.id)
+                      setDrawerState({ wallet, initialTab: 'overview' })
+                    }}
+                  >
+                    <span
+                      className="leather-swatch"
+                      style={leatherStyle(leatherFor(wallet.id))}
+                      aria-hidden="true"
+                    />
+                    <span className="wallet-row__info">
+                      <span className="wallet-row__name">
+                        <span className="wallet-row__title">{wallet.label}</span>
+                        {wallet.watchOnly && <span className="wallet-row__badge">Watch</span>}
+                      </span>
+                      <span className="wallet-row__addr mono">{truncAddr(wallet.address)}</span>
+                    </span>
+                    <span className="wallet-row__balance tabular">
+                      {formatRowBalance(wallet.id)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </>
         )}
       </section>
 

@@ -23,6 +23,7 @@ import {
   ExternalLinkIcon,
   EyeIcon,
 } from './Icons'
+import { leatherFor, leatherStyle } from './leather'
 
 function fmt8(n) { return n.toFixed(8) }
 
@@ -722,11 +723,15 @@ export default function WalletDrawer({ wallet, initialTab = 'overview', onClose,
         <div className="drawer__handle" />
         <div className="drawer__header">
           <div className="drawer__header-left">
-            <div className={`wallet-card__icon ${wallet.watchOnly ? 'wallet-card__icon--watch' : ''}`}>
-              {wallet.watchOnly ? <EyeIcon size={17} /> : '₿'}
+            <div
+              className="leather-swatch leather-swatch--lg"
+              style={leatherStyle(leatherFor(wallet.id))}
+              aria-hidden="true"
+            >
+              {wallet.watchOnly ? <EyeIcon size={14} /> : '₿'}
             </div>
             <div style={{ minWidth: 0 }}>
-              <h2 className="drawer__title">{wallet.label}</h2>
+              <h2 className="drawer__title serif">{wallet.label}</h2>
               <span className="drawer__address mono">{truncAddr(wallet.address)}</span>
             </div>
           </div>
